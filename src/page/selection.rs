@@ -10,7 +10,7 @@ fn cursor_dot(mode: Mode) -> Option<&'static Texture> {
     static DIRECT: OnceLock<Option<Texture>> = OnceLock::new();
     static TMUX: OnceLock<Option<Texture>> = OnceLock::new();
     let cache = match mode {
-        Mode::Blocks => return None,
+        Mode::Blocks | Mode::Mono => return None,
         Mode::Kitty => &DIRECT,
         Mode::Tmux => &TMUX,
     };
@@ -22,7 +22,7 @@ fn cursor_dot(mode: Mode) -> Option<&'static Texture> {
                 let alpha = ((12.5 - radius).clamp(0., 1.) * 255.) as u8;
                 Rgba([RGB[0], RGB[1], RGB[2], alpha])
             });
-            Texture::new(mode, &DynamicImage::ImageRgba8(dot), None).map(Texture::over_text)
+            Texture::from_image(mode, &DynamicImage::ImageRgba8(dot)).map(Texture::over_text)
         })
         .as_ref()
 }

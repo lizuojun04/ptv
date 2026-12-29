@@ -2,10 +2,12 @@ use crate::{
     doc::Doc,
     graphics::{Mode, Placement},
     palette, rich,
-    visual::{Diagram, Library, Preview},
+    visual::{Block, Key, Library, Preview, View},
 };
 use lru::LruCache;
+use pt_markdown::{Renderer, Status};
 use ratatui::prelude::*;
+use std::{borrow::Cow, cell::Ref};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -16,98 +18,67 @@ mod scroll;
 mod selection;
 pub use edit::EditSpan;
 
-enum Pin {
-    Band(usize),
-    Rule(usize),
+fn source<'a>(doc: &Doc, raw: &'a str) -> Cow<'a, str> {
+    if !doc.refs.is_empty() && raw.contains('[') {
+        format!("{raw}\n{}", doc.refs).into()
+    } else {
+        raw.into()
+    }
 }
-
-#[derive(Default)]
-struct Render {
-    lines: rich::Lines,
-    art: Vec<Diagram>,
-    snippets: Vec<rich::Snippet>,
+fn render(doc: &Doc, raw: &str, w: usize, lib: &mut Library) -> Block {
+    if doc.md || doc.media {
+        lib.open(&source(doc, raw), w as u16, doc.dir())
+    } else {
+        View::plain(rich::wrap(
+            Line::from(rich::clean(raw.trim_start_matches('\u{feff}'))),
+            w,
+        ))
+    }
 }
-impl Render {
-    fn new(doc: &Doc, i: usize, w: usize) -> Self {
-        let mut r = Self::default();
-        r.render(doc, doc.raw(i), w);
-        r
-    }
-    fn render(&mut self, doc: &Doc, source: &str, w: usize) {
-        let mut text = rich::clean_markdown(source.trim_start_matches('\u{feff}'));
-        self.lines = if doc.md || doc.media {
-            if !doc.refs.is_empty() && text.contains('[') {
-                text.push('\n');
-                text.push_str(&doc.refs)
-            }
-            rich::markdown_body(
-                &text,
-                w,
-                &doc.dir().to_string_lossy(),
-                Some(&mut self.art),
-                &mut self.snippets,
-            )
-        } else {
-            rich::wrap(Line::from(rich::clean(&text)), w)
-        };
-        if self.lines.is_empty() {
-            self.lines.push(Line::default())
-        }
-    }
-    // A single Markdown block can span many screens. Anchor the first
-    // readable line after the preceding or partially scrolled media row.
-    fn pin(&self, row: usize) -> Option<(Pin, isize)> {
-        let media = self
-            .art
-            .iter()
-            .enumerate()
-            .map(|(i, d)| (Pin::Band(i), d.band()))
-            .filter(|(_, band)| !band.is_empty() && band.start < row)
-            .map(|(pin, band)| (pin, band.end));
-        let rules = rich::table_rules(&self.lines)
-            .take_while(|&y| y <= row)
-            .enumerate()
-            .map(|(i, y)| (Pin::Rule(i), y));
-        media
-            .chain(rules)
-            .max_by_key(|(_, y)| *y)
-            .map(|(pin, y)| (pin, row as isize - y as isize))
-    }
-
-    fn locate(&self, pin: Pin) -> Option<usize> {
-        match pin {
-            Pin::Rule(i) => rich::table_rules(&self.lines).nth(i),
-            Pin::Band(i) => Some(self.art.get(i)?.band().end),
-        }
-    }
-
+impl View {
     fn paint(
         &self,
         f: &mut Frame,
-        doc: &Doc,
         r: Rect,
         y: isize,
         images: &mut Vec<Placement>,
         assets: &mut Vec<PathBuf>,
     ) {
-        for (idx, line) in self.lines.iter().enumerate().skip((-y).max(0) as usize) {
-            let yy = y + idx as isize;
-            if yy >= r.height as isize {
-                break;
-            }
-            let row = Rect::new(r.x, r.y + yy as u16, r.width, 1);
-            f.render_widget(line, row);
+        let start = (-y).max(0) as usize;
+        let end = (r.height as isize - y).max(0) as usize;
+        if let Some(layout) = &self.document
+            && layout.renderer().mode() == Mode::Mono
+        {
+            let offset = y.max(0) as u16;
+            let area = Rect::new(
+                r.x,
+                r.y + offset,
+                r.width,
+                (r.height.saturating_sub(offset) as usize).min(self.height().saturating_sub(start))
+                    as u16,
+            );
+            layout.paint(f, area, start, images);
+            assets.extend(self.assets().cloned());
+            return;
         }
-        for d in &self.art {
-            d.paint(f, r, y, images);
-            if let Some(path) = d.local_path(doc.dir()) {
-                assets.push(path)
+        // Keep semantic colors until the page has marked unselected rows as
+        // dim. The application resolves the theme once for the whole frame.
+        for (idx, line) in self.lines().iter().enumerate().take(end).skip(start) {
+            f.render_widget(
+                line,
+                Rect::new(r.x, r.y + (y + idx as isize) as u16, r.width, 1),
+            );
+        }
+        if let Some(layout) = &self.document {
+            for d in layout.visible(start..end) {
+                d.paint(f, r, y, images)
             }
+            assets.extend(self.assets().cloned());
         }
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Anchor {
     pub block: usize,
     pub row: usize,
@@ -120,11 +91,13 @@ pub struct Page {
     pub visual_anchor: Option<usize>,
     follow_selection: bool,
     history: HashMap<usize, Anchor>,
-    cache: LruCache<usize, Render>,
+    cache: LruCache<usize, Block>,
+    pin: Option<(Anchor, pt_markdown::Anchor, usize)>,
     width: usize,
     pub rect: Rect,
     pub edit_rect: Rect,
     pub visible: Vec<(usize, isize)>,
+    pub media_error: Option<&'static str>,
 }
 impl Page {
     pub fn new(id: usize) -> Self {
@@ -135,11 +108,13 @@ impl Page {
             visual_anchor: None,
             follow_selection: false,
             history: HashMap::new(),
+            pin: None,
             cache: LruCache::new(384.try_into().unwrap()),
             width: 80,
             rect: Rect::default(),
             edit_rect: Rect::default(),
             visible: vec![],
+            media_error: None,
         }
     }
     pub fn duplicate(&self) -> Self {
@@ -173,6 +148,7 @@ impl Page {
         self.history.remove(&id);
     }
     pub fn reset(&mut self) {
+        self.pin = None;
         self.cache.clear();
         self.visible.clear()
     }
@@ -231,63 +207,89 @@ impl Page {
             a.block = shift(a.block)
         }
     }
-    fn block(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> &Render {
-        let w = self.width;
-        let r = self.cache.get_or_insert_mut(i, || Render::new(doc, i, w));
-        if lib.fill(&mut r.art, doc.dir()) {
-            r.render(doc, doc.raw(i), w)
+    fn entry(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> &Block {
+        let block = self
+            .cache
+            .get_or_insert_mut(i, || render(doc, doc.raw(i), self.width, lib));
+        lib.reflow(block, self.width as u16, doc.dir());
+        block
+    }
+    fn block(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> Ref<'_, View> {
+        self.entry(doc, i, lib).borrow()
+    }
+    fn remember_position(&mut self) {
+        self.pin = None;
+        if self.pos.row == 0 {
+            return;
         }
-        r
+        if let Some(block) = self.cache.peek(&self.pos.block)
+            && let Some(layout) = &block.borrow().document
+            && layout.media().iter().any(|d| d.status() == Status::Pending)
+        {
+            self.pin = Some((self.pos, layout.anchor(self.pos.row), layout.height()));
+        }
     }
     fn anchor_media(&mut self, doc: &Doc, lib: &mut Library) {
-        let Anchor { block, row } = self.pos;
-        if row == 0 {
-            return;
-        }
-        let Some(r) = self.cache.peek_mut(&block) else {
+        let Some((pos, pin, height)) = self.pin.take() else {
             return;
         };
-        if !lib.fill(&mut r.art, doc.dir()) {
+        if pos != self.pos {
             return;
         }
-        let pin = r.pin(row);
-        r.render(doc, doc.raw(block), self.width);
-        if let Some((point, offset)) = pin
-            && let Some(end) = r.locate(point)
-        {
-            let target = end as isize + offset;
-            self.pos.row = target.max(0) as usize;
-            if target < 0 && self.select.is_none() {
-                self.scroll_rows(target, doc, lib);
-            }
+        let Some(block) = self.cache.peek(&pos.block) else {
+            return;
+        };
+        let (row, change) = {
+            let view = block.borrow();
+            let Some(layout) = &view.document else { return };
+            (
+                if pos.row == height {
+                    layout.height()
+                } else {
+                    layout.locate(pin)
+                },
+                layout.height() as isize - height as isize,
+            )
+        };
+        if change == 0 && row == pos.row {
+            return;
+        }
+        self.pos.row = row;
+        // A document anchor stops at its first row. A page may scroll further
+        // into the preceding block to keep the following caption in place.
+        let target = pos.row as isize + change;
+        if row == 0 && target < 0 && self.select.is_none() {
+            self.scroll_rows(target, doc, lib)
         }
     }
     fn rows(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> usize {
-        self.block(doc, i, lib).lines.len() + usize::from(doc.md && i + 1 < doc.blocks.len())
+        self.block(doc, i, lib).height() + usize::from(doc.md && i + 1 < doc.blocks.len())
     }
-    pub fn media(&self, doc: &Doc) -> Option<Preview> {
+    pub fn media(&self, doc: &Doc, renderer: &Renderer) -> Option<Preview> {
+        if !doc.md && !doc.media {
+            return None;
+        }
         let mut keys = vec![];
         let mut closest = ((usize::MAX, usize::MAX), 0);
-        for i in 0..doc.blocks.len() {
+        for &i in doc.media_candidates() {
             let raw = doc.raw(i);
             let uncached;
-            let r = if let Some(r) = self.cache.peek(&i) {
-                r
+            let cached;
+            let layout = if let Some(r) = self.cache.peek(&i) {
+                cached = r.borrow();
+                cached.document.as_ref()?
             } else {
-                if !raw.contains(['[', '<', '$', '~', char::from(96), '\\']) {
+                if !renderer.plugins().may_have_visual(raw) {
                     continue;
                 }
-                // Do not run a syntax highlighter over unrelated code to open a picture.
-                if !rich::may_have_visual(raw) {
-                    continue;
-                }
-                uncached = Render::new(doc, i, self.width);
+                uncached = renderer.render(
+                    source(doc, raw),
+                    self.width as u16,
+                    doc.dir().to_string_lossy(),
+                );
                 &uncached
             };
-            for d in &r.art {
-                let Some(range) = d.lines_in_row() else {
-                    continue;
-                };
+            Key::collect(layout, doc.dir(), &mut keys, |index, range| {
                 let dist = (
                     i.abs_diff(self.current()),
                     if i == self.current() {
@@ -300,29 +302,23 @@ impl Page {
                     },
                 );
                 if dist < closest.0 || dist == closest.0 && i < self.current() {
-                    closest = (dist, keys.len())
+                    closest = (dist, index)
                 }
-                keys.push(d.key(doc.dir()))
-            }
+            });
         }
         (!keys.is_empty()).then(|| Preview::new(keys, closest.1))
     }
-    pub fn assets<'a>(&'a self, doc: &'a Doc) -> impl Iterator<Item = PathBuf> + 'a {
+    pub fn assets(&self) -> impl Iterator<Item = PathBuf> + '_ {
         self.visible
             .iter()
             .filter_map(|(i, _)| self.cache.peek(i))
-            .flat_map(|r| &r.art)
-            .filter_map(|d| d.local_path(doc.dir()))
+            .flat_map(|block| block.borrow().assets().cloned().collect::<Vec<_>>())
     }
-    pub fn invalidate_media(&mut self, doc: &Doc, path: &Path) -> bool {
+    pub fn invalidate_media(&mut self, path: &Path) -> bool {
         let targets: Vec<_> = self
             .cache
             .iter()
-            .filter(|(_, r)| {
-                r.art
-                    .iter()
-                    .any(|d| d.local_path(doc.dir()).as_deref() == Some(path))
-            })
+            .filter(|(_, r)| r.borrow().assets().any(|p| p == path))
             .map(|(i, _)| *i)
             .collect();
         let hit = !targets.is_empty();
@@ -332,18 +328,24 @@ impl Page {
         hit
     }
     pub fn snippet(&self) -> Option<String> {
-        let (_, s) = self
-            .visible
+        self.visible
             .iter()
-            .flat_map(|(b, y)| {
-                self.cache.peek(b).into_iter().flat_map(move |r| {
-                    r.snippets
-                        .iter()
-                        .map(move |s| ((*y + s.lines.start as isize).unsigned_abs(), s))
-                })
+            .filter_map(|(b, y)| {
+                let view = self.cache.peek(b)?.borrow();
+                view.document
+                    .as_ref()?
+                    .snippets()
+                    .iter()
+                    .map(|s| {
+                        (
+                            (*y + s.lines.start as isize).unsigned_abs(),
+                            s.source.clone(),
+                        )
+                    })
+                    .min_by_key(|(d, _)| *d)
             })
-            .min_by_key(|(d, _)| *d)?;
-        Some(s.source.to_string())
+            .min_by_key(|(d, _)| *d)
+            .map(|(_, source)| source.to_string())
     }
     fn content_rect(&self) -> Rect {
         let mut area = self.rect;
@@ -374,7 +376,9 @@ impl Page {
         let w = (r.width as usize).max(1);
         if self.width != w {
             self.width = w;
-            self.reset()
+            if !doc.md && !doc.media {
+                self.reset()
+            }
         }
         let n = doc.blocks.len();
         self.pos.block = self.pos.block.min(n - 1);
@@ -382,7 +386,7 @@ impl Page {
         self.visual_anchor = self.visual_anchor.map(|i| i.min(n - 1));
         self.anchor_media(doc, lib);
         let top_rows = if selecting && self.select == Some(self.pos.block) {
-            self.block(doc, self.pos.block, lib).lines.len()
+            self.block(doc, self.pos.block, lib).height()
         } else {
             self.rows(doc, self.pos.block, lib)
         };
@@ -427,16 +431,17 @@ impl Page {
         let margin = r.x - self.rect.x;
         let mut rail = selection::Rail {
             area: Rect::new(self.rect.x, r.y, margin, r.height),
-            mode: if margin < 2 && lib.mode == Mode::Tmux {
+            mode: if margin < 2 && lib.renderer.mode() == Mode::Tmux {
                 Mode::Blocks
             } else {
-                lib.mode
+                lib.renderer.mode()
             },
             blocks: self.selected_blocks(),
             cursor: self.current(),
         };
         let mut pending = edit;
         let mut measured = r;
+        let mut error = None;
         while i <= n && y < r.height as isize {
             if let Some(span) = pending
                 && span.blocks.start == i
@@ -449,21 +454,14 @@ impl Page {
                 let area = self.grid_area(top.max(0) + span.lead(), span.lines);
                 self.edit_rect = area;
                 if let Some(prefix) = span.prefix() {
-                    prefix.paint(
-                        f,
-                        doc,
-                        r,
-                        (area.y - r.y) as isize - span.lead(),
-                        images,
-                        assets,
-                    );
+                    prefix.paint(f, r, (area.y - r.y) as isize - span.lead(), images, assets);
                 }
                 y = (area.bottom() - r.y) as isize + 1;
                 if let Some(suffix) = span.suffix()
                     && y < r.height as isize
                 {
-                    suffix.paint(f, doc, r, y, images, assets);
-                    y += suffix.lines.len() as isize + 1;
+                    suffix.paint(f, r, y, images, assets);
+                    y += suffix.height() as isize + 1;
                 }
                 i = span.blocks.end;
                 continue;
@@ -472,18 +470,16 @@ impl Page {
                 break;
             }
             self.visible.push((i, y));
-            let h = self.rows(doc, i, lib);
-            let block = self.block(doc, i, lib);
+            let entry = self.entry(doc, i, lib);
+            let rows = (-y).max(0) as usize..(r.height as isize - y) as usize;
+            lib.fill(entry, doc.dir(), rows.clone());
+            let block = entry.borrow();
+            let h = block.height() + usize::from(doc.md && i + 1 < n);
             let selected = selecting && rail.blocks.contains(&i);
             // Keep scheduling the visible work, but don't place captions at
             // provisional coordinates while ffprobe is finding the first size.
             if edit.is_none()
-                && let Some(start) = block
-                    .art
-                    .iter()
-                    .filter(|d| d.measuring())
-                    .map(|d| d.band().start)
-                    .min()
+                && let Some(start) = block.measuring(rows.clone())
             {
                 let row = (y + start as isize).max(0);
                 if row < measured.height as isize {
@@ -499,10 +495,12 @@ impl Page {
                 rail.area.height = measured.height;
                 rail.draw(f, i, y, h, images);
             }
-            block.paint(f, doc, measured, y, images, assets);
+            block.paint(f, measured, y, images, assets);
+            if block.has_media() && error.is_none() {
+                error = block.error(rows)
+            }
             if selecting && !selected {
-                for line in y.max(0)..(y + block.lines.len() as isize).min(measured.height as isize)
-                {
+                for line in y.max(0)..(y + block.height() as isize).min(measured.height as isize) {
                     palette::mute_row(
                         f.buffer_mut(),
                         Rect::new(r.x, r.y + line as u16, r.width, 1),
@@ -512,11 +510,16 @@ impl Page {
             y += h as isize;
             i += 1;
         }
+        self.media_error = error;
+        self.remember_position();
         // Only visible blocks pin textures. Library retains recently used ones
         // under its byte budget and checks file identity when they come back.
         for (old, _) in previous {
             if !(self.pos.block..i).contains(&old)
-                && self.cache.peek(&old).is_some_and(|r| !r.art.is_empty())
+                && self
+                    .cache
+                    .peek(&old)
+                    .is_some_and(|r| r.borrow().has_media())
             {
                 self.cache.pop(&old);
             }

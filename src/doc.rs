@@ -44,6 +44,7 @@ pub struct Doc {
     pub md: bool,
     pub media: bool,
     pub refs: String,
+    candidates: std::cell::OnceCell<Vec<usize>>,
     pub stamp: Option<Stamp>,
 }
 impl Doc {
@@ -92,6 +93,7 @@ impl Doc {
             blocks: vec![],
             heads: vec![],
             refs: String::new(),
+            candidates: Default::default(),
         };
         doc.index();
         doc
@@ -105,6 +107,16 @@ impl Doc {
     }
     pub fn raw(&self, idx: usize) -> &str {
         &self.text[self.blocks[idx].bytes.clone()]
+    }
+    pub fn media_candidates(&self) -> &[usize] {
+        self.candidates.get_or_init(|| {
+            (0..self.blocks.len())
+                .filter(|&i| Self::may_contain_media(self.raw(i)))
+                .collect()
+        })
+    }
+    pub fn may_contain_media(raw: &str) -> bool {
+        raw.contains(['[', '<', '$', '~', char::from(96), '\\'])
     }
     pub fn at_line(&self, line: usize) -> usize {
         self.blocks

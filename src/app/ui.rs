@@ -110,7 +110,10 @@ impl App {
         self.footer(f, footer);
         let buf = f.buffer_mut();
         let offset = buf.index_of(0, footer.y);
-        crate::palette::apply_cells(&mut buf.content[offset..], &self.theme);
+        self.library
+            .renderer
+            .plugins()
+            .apply_cells(&mut buf.content[offset..]);
         [grid, footer]
     }
     fn footer(&self, f: &mut Frame, r: Rect) {
@@ -171,10 +174,12 @@ impl App {
                     _ if page.select.is_some() => {
                         "j/k move   v visual   i source   o/O below/above   d/y/p delete/copy/paste   u/r undo/redo   q back"
                     }
-                    _ if doc.md => {
-                        "i block   v visual   m preview   Space e files   Space o outline   ? help"
-                    }
-                    _ if doc.media => "m preview   Space e files   ? help",
+                    _ if doc.md => page.media_error.unwrap_or(
+                        "i block   v visual   m preview   Space e files   Space o outline   ? help",
+                    ),
+                    _ if doc.media => page
+                        .media_error
+                        .unwrap_or("m preview   Space e files   ? help"),
                     _ => "Space e files   Space ff find   ? help",
                 }
             };
@@ -306,16 +311,15 @@ impl App {
                 .values()
                 .filter(|d| d.stamp.is_some())
                 .map(|d| d.path.clone())
-                .chain(
-                    self.pages
-                        .values()
-                        .flat_map(|p| p.assets(&self.docs[&p.id])),
-                )
+                .chain(self.pages.values().flat_map(|p| p.assets()))
                 .chain(v.path())
                 .collect();
             self.watch.track(tracked, vec![]);
             v.draw(f, &mut self.library, images);
-            apply_theme(f.buffer_mut(), &self.theme);
+            self.library
+                .renderer
+                .plugins()
+                .apply_cells(&mut f.buffer_mut().content);
             return;
         }
         let h = area.height - 2;
@@ -452,7 +456,10 @@ impl App {
             images.clear();
             self.help(f)
         }
-        apply_theme(f.buffer_mut(), &self.theme);
+        self.library
+            .renderer
+            .plugins()
+            .apply_cells(&mut f.buffer_mut().content);
         if editing {
             let area = self.page().edit_rect.intersection(f.area());
             let e = self.editor.as_mut().unwrap();

@@ -30,7 +30,7 @@ impl Page {
         if self.select.is_none() {
             // Switching out of READ must not rewind a partially visible block.
             let spacer =
-                i + 1 < doc.blocks.len() && self.pos.row == self.block(doc, i, lib).lines.len();
+                i + 1 < doc.blocks.len() && self.pos.row == self.block(doc, i, lib).height();
             self.select = Some(i + usize::from(spacer));
             self.follow_selection = false;
         } else {
@@ -59,14 +59,14 @@ impl Page {
             };
         }
         self.scroll_rows(n, doc, lib);
-        if self.pos.row == self.block(doc, self.pos.block, lib).lines.len() {
+        if self.pos.row == self.block(doc, self.pos.block, lib).height() {
             self.scroll_rows(n.signum(), doc, lib);
         }
         // A half-page step inside an already fully displayed block must still advance.
         if n > 0
             && self.pos.block == cursor
             && cursor + 1 < doc.blocks.len()
-            && self.block(doc, cursor, lib).lines.len() <= self.rect.height as usize
+            && self.rect.height as usize >= self.block(doc, cursor, lib).height()
         {
             self.pos = Anchor {
                 block: cursor + 1,
@@ -76,7 +76,7 @@ impl Page {
         let target = self.pos.block;
         self.select = Some(target);
         self.follow_selection = true;
-        let len = self.block(doc, target, lib).lines.len();
+        let len = self.block(doc, target, lib).height();
         let y = if len > self.rect.height as usize {
             -(self.pos.row as isize)
         } else {
@@ -87,7 +87,7 @@ impl Page {
 
     pub fn center_selection(&mut self, doc: &Doc, lib: &mut Library) {
         let i = self.current();
-        let len = self.block(doc, i, lib).lines.len();
+        let len = self.block(doc, i, lib).height();
         let y = (self.rect.height as usize).saturating_sub(len) / 2;
         self.place(i, len, y as isize, doc, lib);
         self.follow_selection = true;
@@ -98,7 +98,7 @@ impl Page {
         if !self.follow_selection && i == self.pos.block {
             return;
         }
-        let len = self.block(doc, i, lib).lines.len();
+        let len = self.block(doc, i, lib).height();
         if i == self.pos.block && self.pos.row > 0 && len > height {
             return;
         }
@@ -129,7 +129,7 @@ impl Page {
             if missing <= 0 {
                 break;
             }
-            missing -= self.block(doc, next, lib).lines.len() as isize + isize::from(doc.md);
+            missing -= self.block(doc, next, lib).height() as isize + isize::from(doc.md);
         }
         self.pos = Anchor { block: i, row: 0 };
         self.scroll_rows(-y - missing.max(0), doc, lib);

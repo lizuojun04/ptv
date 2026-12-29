@@ -10,7 +10,13 @@ fn setup(text: &str) -> (tempfile::TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("a.md");
     fs::write(&p, text).unwrap();
-    let mut app = App::new(dir.path().into(), vec![p], Mode::Blocks, "tide".into()).unwrap();
+    let mut app = App::new(
+        dir.path().into(),
+        vec![p],
+        Mode::Blocks,
+        pt_markdown::Plugins::theme("tide"),
+    )
+    .unwrap();
     screen(&mut app);
     (dir, app)
 }
@@ -648,4 +654,76 @@ fn space_w_closes_only_the_active_tab_and_last_tab_returns_home() {
     a.open(&other, 0).unwrap();
     assert!(screen(&mut a).contains("SecondDoc"));
     assert!(!a.docs.contains_key(&0));
+}
+
+#[test]
+fn shared_plugins_reach_page_colors_icons_source_copy_and_gallery() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("samples.md");
+    fs::write(
+        &path,
+        "### Demo\n\n~~~sample\nabc\n~~~\n\n~~~results\nA|42\n~~~",
+    )
+    .unwrap();
+    let config = serde_json::json!([{
+        "id":"lab","theme":{"base":"tide","colors":{"h3":"#aabbcc"}},
+        "icons":{"code":{"sample":{"glyph":"!","color":"#00e5ff"}}},
+        "markdown":{
+            "renderers":{"tab":{"target":"table","split":"|","line":"$1\t$2","header":"Name\tValue"}},
+            "fences":{"results":"render:tab"}
+        }
+    }]);
+    let mut app = App::new(
+        root.path().into(),
+        vec![path],
+        Mode::Blocks,
+        pt_markdown::Plugins::new(&config, "lab"),
+    )
+    .unwrap();
+    let buffer = draw(&mut app, 78, 21);
+    for (glyph, rgb) in [("D", 0xaabbcc), ("!", 0x00e5ff)] {
+        assert!(
+            buffer
+                .content
+                .iter()
+                .any(|cell| cell.symbol() == glyph && cell.fg == Color::from_u32(rgb))
+        );
+    }
+    assert_eq!(app.page().snippet().as_deref(), Some("abc\n"));
+    keys(&mut app, "m");
+    let table = screen(&mut app);
+    assert!(
+        table.contains("Table · 1/1") && table.contains("Name") && table.contains("42"),
+        "{table}"
+    );
+    keys(&mut app, "s");
+    assert!(screen(&mut app).contains("A|42"));
+}
+
+#[test]
+fn failed_images_keep_their_reason_in_body_footer_and_fullscreen() {
+    for content in ["![](sample.gif)", "| Image |\n|---|\n| ![](sample.gif) |"] {
+        let (dir, mut app) = setup(content);
+        let path = dir.path().join("sample.gif");
+        for (data, reason) in [
+            (None, "[Image not found]"),
+            (Some(b"invalid GIF"), "[Image decode failed]"),
+        ] {
+            if let Some(data) = data {
+                fs::write(&path, data).unwrap();
+            }
+            wait(&mut app, |app, frame| {
+                app.page().media_error == Some(reason) && frame.matches(reason).count() == 2
+            });
+            keys(&mut app, "m");
+            wait(&mut app, |app, frame| {
+                app.preview.is_some() && frame.contains(reason) && frame.contains("Image · 1/1")
+            });
+            keys(&mut app, "q");
+        }
+        image::RgbImage::new(8, 8).save(&path).unwrap();
+        wait(&mut app, |app, frame| {
+            app.page().media_error.is_none() && frame.contains('▀')
+        });
+    }
 }

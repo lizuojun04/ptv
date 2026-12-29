@@ -13,10 +13,14 @@ import time
 from pathlib import Path
 
 
-def benchmark(binary, count, outline):
+def benchmark(binary, count, outline, code=False):
     with tempfile.TemporaryDirectory() as folder:
         doc = Path(folder) / "many.md"
-        doc.write_text("".join(f"Paragraph{i:05}\n\n## Section{i:05}\n\n" for i in range(12500)))
+        if code:
+            body = "".join(f"pub fn add_{i}(x: usize) -> usize {{ x + {i} }}\n" for i in range(400))
+            doc.write_text(f"# Example\n\n~~~rust\n{body}~~~\n")
+        else:
+            doc.write_text("".join(f"Paragraph{i:05}\n\n## Section{i:05}\n\n" for i in range(12500)))
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 42, 129, 0, 0))
         env = dict(os.environ, XDG_CONFIG_HOME=folder, PTV_THEME="tide")
@@ -36,6 +40,17 @@ def benchmark(binary, count, outline):
 
         try:
             press(b"", b"READ")
+            if code:
+                samples = {"outline": [], "full": []}
+                for _ in range(count + 2):
+                    samples["outline"].append(press(b" o", b"OUTLINE"))
+                    samples["full"].append(press(b" o", b"READ"))
+                for key in samples:
+                    values = sorted(samples[key][2:])
+                    print(f"{binary} rust=400 key={key} n={count} "
+                          f"median={statistics.median(values):.3f}ms p95={values[int(count*.95)]:.3f}ms",
+                          flush=True)
+                return
             if outline:
                 press(b" o", b"OUTLINE")
                 press(b"\x1bh", b"READ")
@@ -69,6 +84,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary")
     parser.add_argument("-n", type=int, default=25)
+    parser.add_argument("--reflow", action="store_true", help="Measure a 400-line Rust fence on outline toggles")
     args = parser.parse_args()
+    if args.reflow:
+        benchmark(args.binary, args.n, False, code=True)
+        raise SystemExit
     for outline in (False, True):
         benchmark(args.binary, args.n, outline)

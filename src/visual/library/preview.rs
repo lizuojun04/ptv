@@ -1,0 +1,316 @@
+use super::*;
+mod copy;
+use crossterm::event::KeyCode::{self, Char, Down, Esc, Left, Right, Up};
+use pt_markdown::preview::Action;
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Key {
+    layout: LayoutKey,
+    index: usize,
+    kind: Kind,
+    src: Arc<str>,
+}
+impl Key {
+    pub fn collect(
+        doc: &Document,
+        dir: &Path,
+        keys: &mut Vec<Self>,
+        mut visit: impl FnMut(usize, std::ops::Range<usize>),
+    ) {
+        if doc.media().is_empty() {
+            return;
+        }
+        let layout = LayoutKey::new(doc.source(), dir, doc.width());
+        for (index, d) in doc.media().iter().enumerate() {
+            let Some(range) = d.lines_in_row() else {
+                continue;
+            };
+            visit(keys.len(), range);
+            keys.push(Self {
+                layout: layout.clone(),
+                index,
+                kind: d.kind(),
+                src: d.source().into(),
+            });
+        }
+    }
+}
+struct Asset {
+    diagram: Diagram,
+    file: Option<Arc<Media>>,
+    table: Option<rich::Lines>,
+}
+impl Library {
+    fn preview(&mut self, key: &Key, block: &Block) -> Option<Asset> {
+        let view = block.borrow();
+        let doc = view.document.as_ref().unwrap();
+        let diagram = doc.media().get(key.index)?;
+        if diagram.status() == Status::Pending {
+            self.schedule(diagram.request(), block, &key.layout.dir);
+            return None;
+        }
+        let slot = view.slots.get(&diagram.id());
+        let table = if key.kind == Kind::Table {
+            let expanded = self.renderer.render(doc.source(), u16::MAX, doc.base());
+            expanded
+                .media()
+                .get(key.index)?
+                .lines_in_row()
+                .map(|range| expanded.lines()[range].to_vec())
+        } else {
+            None
+        };
+        Some(Asset {
+            diagram: diagram.clone(),
+            file: slot.and_then(|s| s.file.clone()),
+            table,
+        })
+    }
+}
+pub struct Preview {
+    keys: Vec<Key>,
+    index: usize,
+    viewer: Option<Viewer>,
+    player: Option<player::Player>,
+    x: u16,
+    y: u16,
+    active: Option<Block>,
+    asset: Option<Asset>,
+    prefetched: bool,
+    error: Option<String>,
+    show_source: bool,
+    notice: String,
+    copying: Option<mpsc::Receiver<std::io::Result<&'static str>>>,
+}
+impl Preview {
+    pub fn new(keys: Vec<Key>, index: usize) -> Self {
+        Self {
+            keys,
+            index,
+            viewer: None,
+            player: None,
+            x: 0,
+            y: 0,
+            active: None,
+            asset: None,
+            prefetched: false,
+            error: None,
+            show_source: false,
+            notice: String::new(),
+            copying: None,
+        }
+    }
+    pub fn path(&self) -> Option<PathBuf> {
+        let key = &self.keys[self.index];
+        (key.kind == Kind::Picture)
+            .then(|| local(&key.layout.dir, &key.src))
+            .flatten()
+    }
+    // Keep the user's current preview across an unrelated edit in the document.
+    pub fn reconcile(&mut self, mut next: Self) {
+        if let Some(index) = next.keys.iter().position(|k| *k == self.keys[self.index]) {
+            self.index = index;
+            self.keys = next.keys;
+            self.prefetched = false;
+        } else {
+            next.index = self.index.min(next.keys.len() - 1);
+            *self = next
+        }
+    }
+    pub fn refresh(&mut self, path: &Path) -> bool {
+        if self.path().as_deref() != Some(path) {
+            return false;
+        }
+        self.active = None;
+        self.asset = None;
+        self.player = None;
+        self.viewer = None;
+        self.error = None;
+        true
+    }
+    pub fn tick(&mut self) -> bool {
+        let copied = self.poll_copy();
+        self.player.as_mut().is_some_and(|p| p.tick()) || copied
+    }
+    pub fn key(&mut self, key: KeyCode) -> bool {
+        self.notice.clear();
+        let entry = &self.keys[self.index];
+        match key {
+            Char('s') if entry.kind != Kind::Picture => {
+                self.show_source = !self.show_source;
+                (self.x, self.y) = (0, 0)
+            }
+            Char(action @ ('c' | 'y' | 'Y')) => self.copy(action),
+            Esc | Char('m' | 'q') => return false,
+            Char('p' | 'n') => {
+                let n = self.keys.len();
+                self.index = (self.index + if key == Char('p') { n - 1 } else { 1 }) % n;
+                *self = Self::new(std::mem::take(&mut self.keys), self.index);
+            }
+            _ if self.player.is_some() => self.player.as_mut().unwrap().key(key),
+            _ if self.viewer.is_some() && !self.show_source => {
+                let action = match key {
+                    Char('+' | '=') => Action::ZoomIn,
+                    Char('-') => Action::ZoomOut,
+                    Char('0') => Action::Fit,
+                    Char('1') => Action::Actual,
+                    Char('h') | Left => Action::Left,
+                    Char('l') | Right => Action::Right,
+                    Char('j') | Down => Action::Down,
+                    Char('k') | Up => Action::Up,
+                    _ => return true,
+                };
+                self.viewer.as_mut().unwrap().adjust(action)
+            }
+            Char('h') | Left => self.x = self.x.saturating_sub(4),
+            Char('l') | Right => self.x = self.x.saturating_add(4),
+            Char('j') | Down => self.y = self.y.saturating_add(1),
+            Char('k') | Up => self.y = self.y.saturating_sub(1),
+            _ => (),
+        }
+        true
+    }
+    pub fn draw(&mut self, f: &mut Frame, library: &mut Library, images: &mut Vec<Placement>) {
+        let key = &self.keys[self.index];
+        let n = self.keys.len();
+        let page = format!(" · {}/{}", self.index + 1, n);
+        let active = self
+            .active
+            .get_or_insert_with(|| library.layout(key.layout.clone()));
+        if self.asset.is_none()
+            && let Some(item) = library.preview(key, active)
+        {
+            if item.diagram.status() == Status::Ready
+                && let (Some(file), Some(kind)) = (&item.file, pt_markdown::motion(&key.src))
+            {
+                match player::Player::new(
+                    file.clone(),
+                    kind,
+                    item.diagram.duration_ms().unwrap_or_default(),
+                    library.renderer.mode(),
+                ) {
+                    Ok(p) => self.player = Some(p),
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+            } else {
+                self.viewer = item.diagram.viewer();
+            }
+            self.asset = Some(item);
+        }
+        if !self.prefetched {
+            self.prefetched = true;
+            for offset in 1..n.min(3) {
+                let i = (self.index + if offset == 1 { 1 } else { n - 1 }) % n;
+                let next = &self.keys[i];
+                let block = library.layout(next.layout.clone());
+                let view = block.borrow();
+                let d = &view.document.as_ref().unwrap().media()[next.index];
+                if d.status() == Status::Pending {
+                    self.prefetched &= library.schedule(d.request(), &block, &next.layout.dir);
+                }
+            }
+        }
+        if let Some(p) = &mut self.player {
+            p.draw(
+                f,
+                images,
+                library.renderer.cell_size(),
+                &page,
+                n > 1,
+                &self.notice,
+            );
+            return;
+        }
+        let rect = f.area();
+        let body = Rect {
+            height: rect.height.saturating_sub(1),
+            ..rect
+        };
+        let source;
+        let mut size = String::new();
+        let lines = if self.show_source {
+            source = rich::clean(&key.src)
+                .lines()
+                .map(|s| Line::from(s.to_owned()).fg(palette::TEAL))
+                .collect::<Vec<_>>();
+            Some(&source)
+        } else {
+            self.asset
+                .as_ref()
+                .and_then(|a| a.table.as_ref().or_else(|| a.diagram.text()))
+        };
+        if let Some(lines) = lines {
+            let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
+            self.x = self.x.min(width.saturating_sub(body.width));
+            self.y = self.y.min((lines.len() as u16).saturating_sub(body.height));
+            let pad = body.height.saturating_sub(lines.len() as u16) / 2;
+            let xpad = body.width.saturating_sub(width) / 2;
+            for (j, line) in lines
+                .iter()
+                .skip(self.y as usize)
+                .take(body.height as usize)
+                .enumerate()
+            {
+                f.render_widget(
+                    ratatui::widgets::Paragraph::new(line.clone()).scroll((0, self.x)),
+                    Rect::new(xpad, pad + j as u16, body.width - xpad, 1),
+                );
+            }
+        } else if let Some(v) = &mut self.viewer {
+            size = v.canvas(f, body, library.renderer.cell_size(), images);
+        } else {
+            let msg = match &self.asset {
+                None => "Loading…",
+                Some(a) => match a.diagram.status() {
+                    Status::Failed(reason) => reason,
+                    _ => self.error.as_deref().unwrap_or(&key.src),
+                },
+            };
+            f.render_widget(
+                ratatui::widgets::Paragraph::new(rich::clean(msg))
+                    .wrap(ratatui::widgets::Wrap { trim: false }),
+                body,
+            );
+        }
+        let name = match key.kind {
+            Kind::Picture => "Image",
+            Kind::Mermaid => "Mermaid",
+            Kind::Table => "Table",
+            Kind::Display | Kind::Inline => "Formula",
+        };
+        let mut line = Line::from(format!("{name}{page}  {size}  ").fg(palette::SAPPHIRE));
+        if self.notice.is_empty() {
+            let mut hints = Vec::new();
+            if !size.is_empty() {
+                hints.push("+/- zoom  0 fit  1 actual")
+            }
+            hints.push("hjkl pan");
+            if key.kind != Kind::Picture {
+                hints.push(if self.show_source {
+                    "s preview"
+                } else {
+                    "s source"
+                })
+            }
+            if n > 1 {
+                hints.push("p/n switch")
+            }
+            hints.push(match key.kind {
+                Kind::Picture => "y file  c path  Y view",
+                Kind::Table => "c source",
+                _ => "y/Y PNG  c source",
+            });
+            hints.push("q/m back");
+            while hints.len() > 1 && hints.join("  ").len() + line.width() > usize::from(rect.width)
+            {
+                hints.remove(0);
+            }
+            if line.width() + 8 > usize::from(rect.width) {
+                line = Line::default()
+            }
+            line.spans.extend(palette::hint_spans(&hints.join("  ")));
+        } else {
+            line.push_span(self.notice.clone().fg(palette::MINT))
+        }
+        f.render_widget(line, Rect::new(0, body.height, rect.width, 1));
+    }
+}

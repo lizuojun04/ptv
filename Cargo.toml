@@ -6,19 +6,14 @@ rust-version = "1.89"
 license = "AGPL-3.0-only"
 
 [dependencies]
+pt-markdown = { git = "https://github.com/lizuojun04/pt-markdown.git", rev = "3c3742dac0989a90576cc5ca4d68f2e8daccd7bd" }
 lru = "0.12.5"
-latex-rust = "2.1.1"
-oxmaid = { version = "0.7.0", default-features = false }
-htmd = "0.8.1"
-mmdflux = { version = "2.6.1", default-features = false }
-resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 ratatui = "0.29"
 crossterm = "0.28"
 rustix = { version = "1.1", features = ["event", "fs", "pty", "termios", "process"] }
 unicode-width = "=0.2.0"
 unicode-segmentation = "1"
 serde_json = "1"
-syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png","jpeg","gif","webp","bmp","ico"] }

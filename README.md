@@ -11,7 +11,7 @@ ptv --theme terminal README.md
 
 ## 安装
 
-Linux x86-64 的发布构建静态链接 musl，可直接复制到 Ubuntu 22.04。构建机需要 Rust stable、rustup、make、binutils。下面的命令在项目根目录执行。
+Linux x86-64 的发布构建静态链接 musl，可直接复制到 Ubuntu 22.04。构建机需要 Rust stable、rustup、make、binutils。首次构建时 Cargo 会从 GitHub 下载锁定版本的 [pt-markdown](https://github.com/lizuojun04/pt-markdown)，无需单独克隆该仓库。下面的命令在项目根目录执行。
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
@@ -91,7 +91,7 @@ sudo apt install neovim  # 或 sudo apt install vim
 
 删除、粘贴、撤销和重做会立即写入文件。每个打开的文件独立记录这些操作和源码编辑中的每次实际保存，同一文件的分屏共享记录。撤销后进行新修改会清除重做记录。关闭标签或加载外部写入的新内容后，该文件的撤销记录清空。
 
-运行 `python3 tests/latency.py ~/.local/bin/ptv` 测量 5 万行文档的选块延迟。`python3 tests/edit_latency.py ~/.local/bin/ptv` 使用真实 Neovim 测量预编辑、插入和回显延迟。
+运行 `python3 tests/latency.py ~/.local/bin/ptv` 测量 5 万行文档的选块延迟。加上 `--reflow` 可测量显示和隐藏大纲时 400 行 Rust 代码块的重排延迟。`python3 tests/edit_latency.py ~/.local/bin/ptv` 使用真实 Neovim 测量预编辑、插入和回显延迟。
 
 ## 编辑与外部更新
 
@@ -106,4 +106,4 @@ sudo apt install neovim  # 或 sudo apt install vim
 
 ## 来源
 
-Markdown、配色和终端图形代码从 PUA 的 `runtime/pua-tui` 提取，基于 `f77d8b98b`，使用 AGPL-3.0-only，见 [LICENSE](LICENSE)。文件类型图标来自 nvim-web-devicons，见 [MIT 许可](assets/LICENSE-devicons)。`tools/icons.lua` 用于重新导出图标，`ref-repos/` 只存放开发参考仓库。运行时无需 PUA、Node.js 或 Neovim 插件。
+[pt-markdown](https://github.com/lizuojun04/pt-markdown) 负责 Markdown 排版、代码高亮、公式、Mermaid、表格、主题、代码图标和终端图形。ptv 负责文件和编辑、阅读位置、媒体获取和缓存、视频解码、快捷键和系统剪贴板。两者均使用 AGPL-3.0-only，见 [LICENSE](LICENSE)。文件类型图标来自 nvim-web-devicons，见 [MIT 许可](assets/LICENSE-devicons)。`tools/icons.lua` 用于重新导出图标，`ref-repos/` 只存放开发参考仓库。运行时无需 PUA、Node.js 或 Neovim 插件。

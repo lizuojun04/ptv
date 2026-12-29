@@ -1,7 +1,6 @@
 use crate::{
     graphics::{Mode, Placement},
     palette, progress,
-    viewer::Viewer,
 };
 use ratatui::prelude::*;
 use std::time::{Duration, Instant};
@@ -44,32 +43,14 @@ impl FrameBudget {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Motion {
-    Gif,
-    Video,
-}
-
-pub(super) fn motion(src: &str) -> Option<Motion> {
-    let path = src.split(['?', '#']).next()?;
-    let decoded = percent_encoding::percent_decode_str(path)
-        .decode_utf8()
-        .ok()?;
-    match decoded.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
-        "gif" => Some(Motion::Gif),
-        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "3gp" => Some(Motion::Video),
-        _ => None,
-    }
-}
-
 pub(super) fn time(ms: u64) -> String {
     let s = ms / 1000;
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
 use super::library::Media;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use crossterm::event::KeyCode;
+use pt_markdown::{CellSize, Motion, preview::Viewer};
 use std::{
     io::{self, Read},
     path::Path,
@@ -146,7 +127,7 @@ pub(super) fn probe(file: &Path) -> Probe {
         poster: poster(&data["streams"][0]),
     }
 }
-fn png(stream: &mut impl Read) -> io::Result<String> {
+fn png(stream: &mut impl Read) -> io::Result<Vec<u8>> {
     let mut data = vec![0; 8];
     stream.read_exact(&mut data)?;
     loop {
@@ -158,13 +139,13 @@ fn png(stream: &mut impl Read) -> io::Result<String> {
         data.resize(start + size + 4, 0);
         stream.read_exact(&mut data[start..])?;
         if &header[4..] == b"IEND" {
-            return Ok(STANDARD.encode(data));
+            return Ok(data);
         }
     }
 }
 struct Pipe {
     child: Child,
-    frames: mpsc::Receiver<String>,
+    frames: mpsc::Receiver<Vec<u8>>,
 }
 impl Drop for Pipe {
     fn drop(&mut self) {
@@ -303,7 +284,7 @@ impl Player {
         }
         let Some(frame) = data else { return false };
         if self.mode != Mode::Tmux || self.budget.ready(now, Mode::tmux_discarded) {
-            self.image = Viewer::frame(frame, self.mode, self.budget.max_side);
+            self.image = Viewer::frame(&frame, self.mode, self.budget.max_side);
         }
         true
     }
@@ -336,6 +317,7 @@ impl Player {
         &mut self,
         f: &mut Frame,
         images: &mut Vec<Placement>,
+        cell: CellSize,
         page: &str,
         switch: bool,
         notice: &str,
@@ -347,7 +329,12 @@ impl Player {
         let w = r.width as usize;
         let y = r.bottom() - 3;
         if let Some(image) = &mut self.image {
-            image.canvas(f, Rect::new(0, 0, r.width, r.height - 2), images);
+            image.canvas(
+                f,
+                Rect::new(0, 0, r.width, r.height.saturating_sub(3)),
+                cell,
+                images,
+            );
         } else if self.error.is_none() {
             f.render_widget(
                 Line::from("Loading…".fg(palette::SUBTEXT0)).centered(),

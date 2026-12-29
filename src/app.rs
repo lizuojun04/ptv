@@ -59,10 +59,14 @@ pub struct App {
     watch: Watch,
     pub action: Option<Action>,
     pub exit: bool,
-    pub theme: String,
 }
 impl App {
-    pub fn new(root: PathBuf, paths: Vec<PathBuf>, mode: Mode, theme: String) -> io::Result<Self> {
+    pub fn new(
+        root: PathBuf,
+        paths: Vec<PathBuf>,
+        mode: Mode,
+        plugins: pt_markdown::Plugins,
+    ) -> io::Result<Self> {
         let mut docs = BTreeMap::new();
         let mut next = 1;
         let mut tree = Tree::new(root.clone(), paths.is_empty());
@@ -96,7 +100,7 @@ impl App {
             outline: Outline::default(),
             left: Rect::default(),
             right: Rect::default(),
-            library: Library::new(mode),
+            library: Library::configured(mode, plugins),
             preview: None,
             editor: None,
             edit_span: None,
@@ -111,7 +115,6 @@ impl App {
             watch: Watch::new(),
             action: None,
             exit: false,
-            theme,
             help: false,
         })
     }
@@ -137,6 +140,14 @@ impl App {
             return file;
         }
         &self.doc().path
+    }
+    pub fn resize_cells(&mut self) {
+        if self.library.resize_cells() {
+            for p in self.pages.values_mut() {
+                p.reset();
+            }
+            self.sync_edit_span();
+        }
     }
     pub fn previewing(&self) -> bool {
         self.preview.is_some()
@@ -291,7 +302,7 @@ impl App {
         if self.id() == id {
             self.outline.reset();
             if self.preview.is_some() {
-                match self.page().media(&next) {
+                match self.page().media(&next, &self.library.renderer) {
                     Some(new) => self.preview.as_mut().unwrap().reconcile(new),
                     None => self.preview = None,
                 }
@@ -354,7 +365,7 @@ impl App {
                 }
             }
             for p in self.pages.values_mut() {
-                if p.invalidate_media(&self.docs[&p.id], &path) {
+                if p.invalidate_media(&path) {
                     redraw = true
                 }
             }
@@ -513,7 +524,7 @@ impl App {
         }
     }
     fn copy(&mut self, s: &str) {
-        self.notice = match external::yank(s, self.library.mode == Mode::Tmux) {
+        self.notice = match external::yank(s, self.library.renderer.mode() == Mode::Tmux) {
             Ok(()) => "Yanked".into(),
             Err(e) => e.to_string(),
         }

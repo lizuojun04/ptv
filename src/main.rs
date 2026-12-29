@@ -4,14 +4,12 @@ mod display;
 mod doc;
 mod editor;
 mod external;
-mod graphics;
+use pt_markdown::{graphics, markdown as rich};
 mod layout;
 mod page;
 mod palette;
 mod progress;
-mod rich;
 mod tree;
-mod viewer;
 mod visual;
 mod watch;
 use unicode_segmentation::UnicodeSegmentation;
@@ -143,7 +141,10 @@ fn run(app: &mut app::App) -> io::Result<()> {
                     app.refresh();
                     Ok(())
                 }
-                Event::Resize(..) => Ok(()),
+                Event::Resize(..) => {
+                    app.resize_cells();
+                    Ok(())
+                }
                 _ => continue,
             };
             dirty = !forwarded || result.is_err();
@@ -219,19 +220,20 @@ fn launch() -> io::Result<()> {
     let config = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")));
-    if let Some(path) = config.map(|p| p.join("ptv/plugins.json"))
+    let manifests = if let Some(path) = config.map(|p| p.join("ptv/plugins.json"))
         && path.exists()
     {
-        let plugins = serde_json::from_slice(&fs::read(path)?)?;
-        rich::configure_plugins(&plugins);
-        palette::configure_plugins(&plugins, &theme);
-    }
-    crossterm::style::force_color_output(true);
+        serde_json::from_slice(&fs::read(path)?)?
+    } else {
+        serde_json::Value::Null
+    };
+    let mode = mode.unwrap_or_else(graphics::Mode::detect);
+    crossterm::style::force_color_output(mode != graphics::Mode::Mono);
     run(&mut app::App::new(
         root,
         files,
-        mode.unwrap_or_else(graphics::Mode::detect),
-        theme,
+        mode,
+        pt_markdown::Plugins::new(&manifests, &theme),
     )?)
 }
 fn main() {

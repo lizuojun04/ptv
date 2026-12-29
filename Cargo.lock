@@ -1060,14 +1060,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "ptv"
+name = "pt-markdown"
 version = "0.1.0"
+source = "git+https://github.com/lizuojun04/pt-markdown.git?rev=3c3742dac0989a90576cc5ca4d68f2e8daccd7bd#3c3742dac0989a90576cc5ca4d68f2e8daccd7bd"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
  "htmd",
  "image",
- "inotify",
  "latex-rust",
  "lru",
  "mmdflux",
@@ -1076,12 +1076,30 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "resvg",
+ "serde_json",
+ "syntect",
+ "unicode-segmentation",
+ "unicode-width 0.2.0",
+]
+
+[[package]]
+name = "ptv"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "crossterm",
+ "image",
+ "inotify",
+ "lru",
+ "percent-encoding",
+ "pt-markdown",
+ "pulldown-cmark",
+ "ratatui",
  "rmpv",
  "rustix 1.1.7",
  "serde_json",
  "shell-words",
  "similar",
- "syntect",
  "tempfile",
  "unicode-segmentation",
  "unicode-width 0.2.0",

@@ -1,5 +1,6 @@
 use super::*;
 use crate::clipboard::{Copy, filename};
+use pt_markdown::clipboard::{CopyAction, Payload};
 use std::{
     env,
     io::{self, Error},
@@ -26,9 +27,12 @@ impl Preview {
         if self.copying.is_some() {
             return;
         }
-        let key = self.keys[self.index].clone();
-        let asset = self.asset.as_deref();
-        let file = asset.and_then(|a| a.file.clone());
+        let key = &self.keys[self.index];
+        let dir = key.layout.dir.to_path_buf();
+        let Some(block) = &self.active else { return };
+        let view = block.borrow();
+        let diagram = view.document.as_ref().unwrap().media()[key.index].clone();
+        let file = self.asset.as_ref().and_then(|a| a.file.clone());
         // Freeze the exact displayed frame and crop before handing off to the worker.
         let frame = self
             .player
@@ -36,97 +40,106 @@ impl Preview {
             .and_then(player::Player::frame)
             .or(self.viewer.as_ref())
             .cloned();
-        let texture = asset.and_then(|a| match &a.art {
-            Art::Image(t, ..) => Some(t.clone()),
-            _ => None,
-        });
+        // Character-cell previews contain only a thumbnail. Request an export
+        // of the original media on the worker, including SVG and table images.
+        let source = (action == 'Y'
+            && diagram.kind() == Kind::Picture
+            && frame.is_none()
+            && !diagram.request().mode().graphics()
+            && diagram.request().motion().is_none())
+        .then(|| key.layout.source.to_string());
         let (tx, rx) = mpsc::channel();
         self.copying = Some(rx);
         std::thread::spawn(move || {
-            let result = key
-                .selection(action, file.as_deref(), frame.as_ref(), texture.as_ref())
-                .and_then(|(content, msg)| content.send().map(|()| msg));
+            let result = if let Some(source) = source {
+                export_picture(&diagram, &source, file.as_deref())
+            } else {
+                selection(&diagram, &dir, action, file.as_deref(), frame.as_ref())
+            }
+            .and_then(|(content, msg)| content.send().map(|()| msg));
             let _ = tx.send(result);
         });
     }
 }
 
-impl Key {
-    fn selection(
-        &self,
-        action: char,
-        file: Option<&Media>,
-        frame: Option<&Viewer>,
-        texture: Option<&Texture>,
-    ) -> io::Result<(Copy, &'static str)> {
-        if action == 'c' || self.kind == Kind::Table {
-            if self.kind == Kind::Picture {
-                let path = match local(&self.dir, &self.src) {
-                    Some(p) => std::path::absolute(p)?.to_string_lossy().into_owned(),
-                    None => self.src.to_string(),
-                };
-                return Ok((Copy::Text(path), "Copied path"));
-            }
-            return Ok((
-                Copy::Text(self.source.as_deref().unwrap_or(&self.src).into()),
-                "Copied source",
-            ));
-        }
-        if self.kind != Kind::Picture {
-            let png = match texture {
-                Some(t) => t.png()?,
-                None => match self.kind.render(&self.src, true, self.cell, &|_, _| {}) {
-                    Output::Png(png, ..) => png,
-                    _ => return Err(Error::other("PNG unavailable · c copies source")),
-                },
+fn export_picture(
+    diagram: &Diagram,
+    source: &str,
+    file: Option<&Media>,
+) -> io::Result<(Copy, &'static str)> {
+    let media = file.ok_or_else(|| Error::other("Frame not ready"))?;
+    let mut document = Renderer::new(Mode::Kitty).render(source, 80, "");
+    let index = document
+        .media()
+        .iter()
+        .position(|d| d.kind() == Kind::Picture && d.source() == diagram.source())
+        .ok_or_else(|| Error::other("Image unavailable"))?;
+    let update = document.media()[index]
+        .request()
+        .render(&fs::read(&media.path)?);
+    document.apply([update]);
+    let Payload::Png(png) = document.media()[index].copy(CopyAction::Frame, None)? else {
+        unreachable!()
+    };
+    Ok((Copy::Image("frame.png".into(), png), "Copied frame"))
+}
+
+fn selection(
+    diagram: &Diagram,
+    dir: &Path,
+    key: char,
+    file: Option<&Media>,
+    frame: Option<&Viewer>,
+) -> io::Result<(Copy, &'static str)> {
+    let action = match key {
+        'c' => CopyAction::Source,
+        'Y' => CopyAction::Frame,
+        _ => CopyAction::Original,
+    };
+    let picture = diagram.kind() == Kind::Picture;
+    let (target, motion) = match diagram.copy(action, frame)? {
+        Payload::Text(text) if picture => {
+            let path = match local(dir, text) {
+                Some(p) => std::path::absolute(p)?.to_string_lossy().into_owned(),
+                None => text.into(),
             };
-            let name = if self.kind == Kind::Mermaid {
-                "mermaid.png"
-            } else {
-                "formula.png"
-            };
-            return Ok((Copy::Image(name.into(), png), "Copied PNG"));
+            return Ok((Copy::Text(path), "Copied path"));
         }
-        let motion = player::motion(&self.src);
-        if action == 'Y' {
-            let png = if let Some(frame) = frame {
-                frame.png()?
-            } else if motion.is_none()
-                && let Some(f) = file
-                && let Some(Output::Png(bytes, ..)) =
-                    picture::render(&fs::read(&f.path)?, true, &|_, _| {})
-            {
-                bytes
-            } else {
-                return Err(Error::other("Frame not ready"));
+        Payload::Text(text) => return Ok((Copy::Text(text.into()), "Copied source")),
+        Payload::Png(bytes) => {
+            let (name, msg) = match diagram.kind() {
+                Kind::Picture => ("frame.png", "Copied frame"),
+                Kind::Mermaid => ("mermaid.png", "Copied PNG"),
+                _ => ("formula.png", "Copied PNG"),
             };
-            return Ok((Copy::Image("frame.png".into(), png), "Copied frame"));
+            return Ok((Copy::Image(name.into(), bytes), msg));
         }
-        let video = motion == Some(player::Motion::Video);
-        let content = if let Some(path) = local(&self.dir, &self.src) {
-            if video {
-                Copy::Video(path)
-            } else {
-                Copy::File(path)
-            }
+        Payload::Original { target, motion } => (target, motion),
+    };
+    let video = motion == Some(Motion::Video);
+    let content = if let Some(path) = local(dir, target) {
+        if video {
+            Copy::Video(path)
         } else {
-            let media = file.ok_or_else(|| Error::other("Original file not ready"))?;
-            let name = original_name(&self.src);
-            if video {
-                Copy::Video(persist_video(&media.path, &name, &cache_dir()?)?)
-            } else {
-                Copy::Original(name, fs::read(&media.path)?)
-            }
-        };
-        Ok((
-            content,
-            if video {
-                "Copied video reference"
-            } else {
-                "Copied original"
-            },
-        ))
-    }
+            Copy::File(path)
+        }
+    } else {
+        let media = file.ok_or_else(|| Error::other("Original file not ready"))?;
+        let name = original_name(target);
+        if video {
+            Copy::Video(persist_video(&media.path, &name, &cache_dir()?)?)
+        } else {
+            Copy::Original(name, fs::read(&media.path)?)
+        }
+    };
+    Ok((
+        content,
+        if video {
+            "Copied video reference"
+        } else {
+            "Copied original"
+        },
+    ))
 }
 
 fn original_name(src: &str) -> String {
@@ -222,53 +235,62 @@ fn persist_video(path: &Path, name: &str, root: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
 
-    fn key(kind: Kind, src: &str) -> Key {
-        Key {
-            kind,
-            src: src.into(),
-            dir: "/tmp".into(),
-            source: None,
-            cell: false,
-            stamp: None,
-        }
+    fn item(src: &str) -> Diagram {
+        Renderer::default().render(src, 80, "/tmp").media()[0].clone()
+    }
+    fn copy(d: &Diagram, key: char) -> io::Result<(Copy, &'static str)> {
+        selection(d, Path::new("/tmp"), key, None, None)
     }
 
     #[test]
     fn local_originals_are_paths_without_a_decode_or_read() {
-        let video = key(Kind::Picture, "movie%20%23.MP4?token=8");
-        let (Copy::Video(path), _) = video.selection('y', None, None, None).unwrap() else {
+        let video = item("![](movie%20%23.MP4?token=8)");
+        let (Copy::Video(path), _) = copy(&video, 'y').unwrap() else {
             panic!()
         };
         assert_eq!(path, Path::new("/tmp/movie #.MP4"));
-        let (Copy::Text(path), _) = video.selection('c', None, None, None).unwrap() else {
+        let (Copy::Text(path), _) = copy(&video, 'c').unwrap() else {
             panic!()
         };
         assert_eq!(path, "/tmp/movie #.MP4");
-        let gif = key(Kind::Picture, "a.gif");
-        assert!(matches!(
-            gif.selection('y', None, None, None),
-            Ok((Copy::File(_), _))
-        ));
-        assert!(gif.selection('Y', None, None, None).is_err());
+        let gif = item("![](a.gif)");
+        assert!(matches!(copy(&gif, 'y'), Ok((Copy::File(_), _))));
+        assert!(copy(&gif, 'Y').is_err());
         assert_eq!(original_name("https://a/a%20b.gif?q=123"), "a b.gif");
     }
 
     #[test]
     fn different_keys_copy_source_or_full_diagram() {
-        let mut formula = key(Kind::Display, "x=2");
-        formula.source = Some("x = 2".into());
-        let (Copy::Text(text), _) = formula.selection('c', None, None, None).unwrap() else {
+        let formula = item("$$x = 2$$");
+        let (Copy::Text(text), _) = copy(&formula, 'c').unwrap() else {
             panic!()
         };
         assert_eq!(text, "x = 2");
         for action in ['y', 'Y'] {
-            let (Copy::Image(name, data), _) = formula.selection(action, None, None, None).unwrap()
-            else {
+            let (Copy::Image(name, data), _) = copy(&formula, action).unwrap() else {
                 panic!()
             };
             assert_eq!(name, "formula.png");
             assert_eq!(image::guess_format(&data).unwrap(), image::ImageFormat::Png);
         }
+    }
+
+    #[test]
+    fn block_mode_exports_svg_from_the_original_table_cell() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shape.svg");
+        fs::write(&path,r#"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="36"><rect width="144" height="36" fill="blue"/></svg>"#).unwrap();
+        let raw = "|Shape|\n|---|\n|![](shape.svg)|";
+        let file = input::media(dir.path(), "shape.svg").unwrap();
+        let (Copy::Image(name, data), _) = export_picture(&item(raw), raw, Some(&file)).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(name, "frame.png");
+        let image = image::load_from_memory(&data).unwrap();
+        assert_eq!(image.width(), 4 * image.height());
+        assert!(image.width() >= 144);
+        assert_eq!(image.to_rgb8().get_pixel(0, 0).0, [0, 0, 255]);
     }
 
     #[test]

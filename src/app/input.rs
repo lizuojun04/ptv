@@ -283,7 +283,7 @@ impl App {
             }
             Char('i') => self.notice = "Ctrl+E  Open in $EDITOR".into(),
             Char('m') if self.doc().md || self.doc().media => {
-                self.preview = self.page().media(self.doc());
+                self.preview = self.page().media(self.doc(), &self.library.renderer);
                 if self.preview.is_none() {
                     self.notice = "No media in this document".into()
                 }

@@ -201,3 +201,67 @@ fn visual_selection_retains_context_when_a_picture_shrinks() {
     assert_eq!(line(&after, "Caption"), 7);
     assert_eq!(page.selected_blocks(), 20..22);
 }
+
+#[test]
+fn scroll_back_and_resize_reuse_ready_rasters_without_another_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbImage::new(135, 72)
+        .save(dir.path().join("tile.png"))
+        .unwrap();
+    let doc = document(
+        dir.path(),
+        &format!("![](tile.png)\n\n{}", "body\n\n".repeat(70)),
+    );
+    let mut page = Page::new(0);
+    let mut lib = Library::new(Mode::Kitty);
+    page.rect = Rect::new(0, 0, 92, 20);
+    paint(&mut page, &doc, &mut lib);
+    settle(&mut lib);
+    let id = |p: &Page| {
+        p.cache
+            .peek(&0)
+            .unwrap()
+            .borrow()
+            .document
+            .as_ref()
+            .unwrap()
+            .media()[0]
+            .id()
+    };
+    let original = id(&page);
+    page.jump(50);
+    paint(&mut page, &doc, &mut lib);
+    assert!(page.cache.peek(&0).is_none());
+    page.jump(0);
+    for width in [92, 43, 100] {
+        page.rect.width = width;
+        let (_, images) = paint(&mut page, &doc, &mut lib);
+        assert_eq!(images.len(), 1);
+        assert_eq!(id(&page), original);
+        assert!(!lib.busy());
+    }
+}
+
+#[test]
+fn footer_tracks_the_first_visible_failure_in_a_long_table() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("bad.png"), b"bad").unwrap();
+    let doc = document(
+        dir.path(),
+        "| Media |\n|---|\n| ![](missing.png) |\n| ![](bad.png) |\n| End |",
+    );
+    let mut lib = Library::new(Mode::Blocks);
+    let mut page = Page::new(0);
+    page.rect = Rect::new(0, 0, 90, 60);
+    paint(&mut page, &doc, &mut lib);
+    settle(&mut lib);
+    let (lines, _) = paint(&mut page, &doc, &mut lib);
+    assert_eq!(page.media_error, Some("[Image not found]"));
+    page.rect.height = 2;
+    page.pos.row = line(&lines, "[Image decode failed]");
+    paint(&mut page, &doc, &mut lib);
+    assert_eq!(page.media_error, Some("[Image decode failed]"));
+    page.pos.row = line(&lines, "End");
+    paint(&mut page, &doc, &mut lib);
+    assert!(page.media_error.is_none());
+}

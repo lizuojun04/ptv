@@ -1,10 +1,10 @@
-use super::{Doc, Library, Render};
+use super::{Block, Doc, Library, Ref, View, render};
 use std::ops::Range;
 
 struct Fragment {
     bytes: Range<usize>,
     width: usize,
-    view: Render,
+    view: Option<Block>,
 }
 
 impl Fragment {
@@ -12,7 +12,7 @@ impl Fragment {
         (!bytes.is_empty()).then(|| Self {
             bytes,
             width: 0,
-            view: Render::default(),
+            view: None,
         })
     }
 
@@ -20,11 +20,9 @@ impl Fragment {
         let raw = doc.text[self.bytes.clone()].trim_matches(['\r', '\n']);
         if self.width != width {
             self.width = width;
-            self.view.render(doc, raw, width);
+            self.view = Some(render(doc, raw, width, lib));
         }
-        if lib.fill(&mut self.view.art, doc.dir()) {
-            self.view.render(doc, raw, width);
-        }
+        lib.fill(self.view.as_ref().unwrap(), doc.dir(), 0..usize::MAX);
     }
 }
 
@@ -67,15 +65,21 @@ impl EditSpan {
         }
     }
 
-    pub(super) fn prefix(&self) -> Option<&Render> {
-        self.before.as_ref().map(|p| &p.view)
+    pub(super) fn prefix(&self) -> Option<Ref<'_, View>> {
+        self.before
+            .as_ref()
+            .and_then(|p| p.view.as_ref())
+            .map(|v| v.borrow())
     }
 
-    pub(super) fn suffix(&self) -> Option<&Render> {
-        self.after.as_ref().map(|p| &p.view)
+    pub(super) fn suffix(&self) -> Option<Ref<'_, View>> {
+        self.after
+            .as_ref()
+            .and_then(|p| p.view.as_ref())
+            .map(|v| v.borrow())
     }
 
     pub(super) fn lead(&self) -> isize {
-        self.prefix().map_or(0, |r| r.lines.len() as isize + 1)
+        self.prefix().map_or(0, |r| r.height() as isize + 1)
     }
 }
