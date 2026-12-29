@@ -1,0 +1,130 @@
+use crate::{app::App, graphics::Placement};
+use ratatui::{
+    Terminal,
+    backend::Backend,
+    buffer::{Buffer, Cell},
+    layout::Rect,
+};
+use std::io;
+use unicode_width::UnicodeWidthStr;
+
+fn width(cell: &Cell) -> u16 {
+    let s = cell.symbol();
+    if s.len() == 1 && s.is_ascii() {
+        1
+    } else {
+        s.width() as u16
+    }
+}
+
+// Compare the damaged rows in place. When a wide glyph shrinks, repaint its
+// vacated columns even if the cells underneath were already blank.
+fn changes<'a>(
+    last: &'a Buffer,
+    next: &'a Buffer,
+    r: Rect,
+) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
+    (r.top()..r.bottom()).flat_map(move |y| {
+        let start = next.index_of(r.left(), y);
+        let range = start..start + r.width as usize;
+        let mut occupied = 0;
+        let mut damaged = 0;
+        last.content[range.clone()]
+            .iter()
+            .zip(&next.content[range])
+            .enumerate()
+            .filter_map(move |(i, (a, b))| {
+                let x = r.left() + i as u16;
+                let emit = x >= occupied && (x < damaged || a != b) && !b.skip;
+                if !emit && a.symbol().len() == 1 && b.symbol().len() == 1 {
+                    return None;
+                }
+                occupied = occupied.max(x + width(b));
+                damaged = damaged.max(x + width(a));
+                emit.then_some((x, y, b))
+            })
+    })
+}
+
+#[derive(Default)]
+pub struct Display {
+    last: Buffer,
+}
+
+impl Display {
+    pub fn draw(
+        &mut self,
+        term: &mut Terminal<impl Backend>,
+        app: &mut App,
+        placements: &mut Vec<Placement>,
+    ) -> io::Result<Rect> {
+        term.autoresize()?;
+        let mut frame = term.get_frame();
+        let viewport = frame.area();
+        if self.last.area != viewport {
+            self.last = Buffer::empty(viewport);
+        }
+        frame.buffer_mut().reset();
+        app.draw(&mut frame, placements);
+        let mut next = std::mem::take(frame.buffer_mut());
+        term.backend_mut()
+            .draw(changes(&self.last, &next, viewport))?;
+        std::mem::swap(&mut next, &mut self.last);
+        *term.current_buffer_mut() = next;
+        term.hide_cursor()?;
+        term.backend_mut().flush()?;
+        Ok(viewport)
+    }
+
+    pub fn update_editor(
+        &mut self,
+        term: &mut Terminal<impl Backend>,
+        app: &mut App,
+    ) -> io::Result<()> {
+        let areas = app.paint_editor(&mut term.get_frame());
+        let next = std::mem::take(term.current_buffer_mut());
+        for r in areas.into_iter().filter(|r| !r.is_empty()) {
+            term.backend_mut().draw(changes(&self.last, &next, r))?;
+            for y in r.top()..r.bottom() {
+                let offset = next.index_of(r.x, y);
+                let cells = offset..offset + usize::from(r.width);
+                self.last.content[cells.clone()].clone_from_slice(&next.content[cells]);
+            }
+        }
+        *term.current_buffer_mut() = next;
+        term.hide_cursor()?;
+        term.backend_mut().flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::Style;
+    #[test]
+    fn streaming_diff_matches_ratatui_for_wide_text_and_empty_cells() {
+        let area = Rect::new(0, 0, 32, 2);
+        let rows: Vec<_> = [
+            "",
+            "alpha 地 beta",
+            "中文 test",
+            "12345678",
+            "1a✌️あ🚀 🦊",
+            "两个字",
+            "abc     ",
+        ]
+        .iter()
+        .map(|s| {
+            let mut buf = Buffer::empty(area);
+            buf.set_string(0, 0, s, Style::default());
+            buf.set_string(1, 1, s, Style::default());
+            buf
+        })
+        .collect();
+        for a in &rows {
+            for b in &rows {
+                assert_eq!(changes(a, b, area).collect::<Vec<_>>(), a.diff(b));
+            }
+        }
+    }
+}

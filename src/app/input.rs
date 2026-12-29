@@ -1,0 +1,448 @@
+use super::*;
+use crossterm::event::KeyCode;
+impl App {
+    fn prefix(&mut self, s: &str) {
+        self.prefix = s.into();
+        self.since = Instant::now()
+    }
+    pub(super) fn select(&mut self, n: isize) {
+        let i = self
+            .page()
+            .current()
+            .saturating_add_signed(n)
+            .min(self.doc().blocks.len() - 1);
+        let doc = &self.docs[&self.id()];
+        self.pages
+            .get_mut(&self.win)
+            .unwrap()
+            .select_block(i, doc, &mut self.library)
+    }
+    fn scroll(&mut self, n: isize) {
+        let doc = &self.docs[&self.id()];
+        let p = self.pages.get_mut(&self.win).unwrap();
+        p.scroll(n, doc, &mut self.library);
+    }
+    fn toggle_tree(&mut self) -> io::Result<()> {
+        self.tree.visible = !self.tree.visible;
+        if self.tree.visible {
+            let path = self.doc().path.clone();
+            if self.id() == 0 {
+                self.tree.refresh(None)?
+            } else {
+                self.tree.reveal(&path)?
+            }
+            self.focus(Focus::Tree)
+        } else if self.focus == Focus::Tree {
+            self.focus(Focus::Page(self.win))
+        }
+        Ok(())
+    }
+    pub(super) fn toggle_outline(&mut self) {
+        self.outline.visible = !self.outline.visible;
+        if self.outline.visible {
+            self.focus(Focus::Outline)
+        } else if self.focus == Focus::Outline {
+            self.focus(Focus::Page(self.win))
+        }
+    }
+    pub fn key(&mut self, k: KeyEvent) -> io::Result<()> {
+        let key = k.code;
+        if self.editing() {
+            return self.editor.as_mut().unwrap().key(k);
+        }
+        self.notice.clear();
+        if let Some(v) = &mut self.preview {
+            if key == Char('e') && k.modifiers.contains(Mods::CONTROL) {
+                self.preview = None;
+                self.action = Some(Action::Editor)
+            } else if !v.key(key) {
+                self.preview = None
+            }
+            return Ok(());
+        }
+        if self.help {
+            self.help = false;
+            return Ok(());
+        }
+        if self.prompt.is_some() {
+            return self.prompt_key(k);
+        }
+        if let Some(path) = self.picker.take() {
+            if let Char(c) = key
+                && let Some((i, _)) = Self::windows()
+                    .enumerate()
+                    .find(|(_, x)| *x == c.to_ascii_lowercase())
+                && let Some(w) = self.pages.keys().nth(i).copied()
+            {
+                self.focus(Focus::Page(w));
+                return self.open(&path, 0);
+            }
+            return Ok(());
+        }
+        let prefix = std::mem::take(&mut self.prefix);
+        let count = std::mem::take(&mut self.repeat);
+        let n = count.max(1) as isize;
+        if k.modifiers.contains(Mods::ALT)
+            && let Char(dir @ ('h' | 'j' | 'k' | 'l')) = key
+        {
+            self.move_to(dir);
+            return Ok(());
+        }
+        match prefix.as_str() {
+            " " => {
+                match key {
+                    Char('e') => self.toggle_tree()?,
+                    Char('o') => self.toggle_outline(),
+                    Char('f') => self.prefix(" f"),
+                    Char('j' | 'k') => {
+                        let pos = self.docs.keys().position(|&id| id == self.id()).unwrap();
+                        let step = if key == Char('j') {
+                            1
+                        } else {
+                            self.docs.len() - 1
+                        };
+                        let i = (pos + step) % self.docs.len();
+                        let id = *self.docs.keys().nth(i).unwrap();
+                        self.tab(id)
+                    }
+                    Char('w' | 'x') if self.id() != 0 => self.close_doc(self.id()),
+                    _ => (),
+                }
+                return Ok(());
+            }
+            "c" if self.focus == Focus::Tree => {
+                if let Char(c) = key
+                    && let Some(text) = self.tree.path_text(c)
+                {
+                    self.copy(&text)
+                }
+                return Ok(());
+            }
+            " f" => {
+                self.action = match key {
+                    Char('f') => Some(Action::Files),
+                    Char('b') => Some(Action::Buffers),
+                    Char('l') => Some(Action::Text),
+                    _ => None,
+                };
+                return Ok(());
+            }
+            "^W" => {
+                match key {
+                    Char('v') => self.split(true),
+                    Char('s') => self.split(false),
+                    Char(dir @ ('H' | 'J' | 'K' | 'L')) => {
+                        self.layout.move_to_edge(self.win, dir);
+                        self.focus(Focus::Page(self.win));
+                    }
+                    Char(dir @ ('h' | 'j' | 'k' | 'l')) => self.move_to(dir),
+                    Char('w') => {
+                        let w = self
+                            .pages
+                            .keys()
+                            .find(|&&w| w > self.win)
+                            .or_else(|| self.pages.keys().next())
+                            .copied()
+                            .unwrap();
+                        self.focus(Focus::Page(w))
+                    }
+                    Char('c' | 'q') => match self.focus {
+                        Focus::Tree => self.toggle_tree()?,
+                        Focus::Outline => self.toggle_outline(),
+                        _ => self.close_win(),
+                    },
+                    Char('o') => {
+                        self.layout = Layout::Leaf(self.win);
+                        self.pages.retain(|&id, _| id == self.win);
+                        self.tree.visible = false;
+                        self.outline.visible = false;
+                        self.focus = Focus::Page(self.win)
+                    }
+                    _ => (),
+                }
+                return Ok(());
+            }
+            "g" if key == Char('g') => {
+                match self.focus {
+                    Focus::Tree => self.tree.step(isize::MIN),
+                    Focus::Outline => self.outline.idx = 0,
+                    _ => {
+                        let i = self.doc().at_line(n as usize);
+                        self.page_mut().jump(i)
+                    }
+                }
+                return Ok(());
+            }
+            _ => (),
+        }
+        if k.modifiers.contains(Mods::CONTROL) {
+            match key {
+                Char('w') => self.prefix("^W"),
+                Char('e') if self.id() != 0 || self.tree.selected().is_some_and(Path::is_file) => {
+                    self.action = Some(Action::Editor)
+                }
+                Char('c') => self.exit = true,
+                Char('r')
+                    if matches!(self.focus, Focus::Page(_)) && self.page().select.is_some() =>
+                {
+                    self.block_key('r')?
+                }
+                Char('r') => self.refresh(),
+                Char('u' | 'd' | 'b' | 'f') => self.page_key(key, n, count)?,
+                _ => (),
+            }
+            return Ok(());
+        }
+        match key {
+            Char(' ') => self.prefix(" "),
+            Char('?') => self.help = true,
+            Char('Q') => self.exit = true,
+            Char('g') => {
+                self.prefix("g");
+                self.repeat = count
+            }
+            Char(d @ '0'..='9') => {
+                self.repeat = count
+                    .saturating_mul(10)
+                    .saturating_add((d as u8 - b'0') as usize)
+                    .min(1_000_000)
+            }
+            Char(c @ ('d' | 'y' | 'p' | 'u' | 'r'))
+                if k.modifiers.is_empty()
+                    && matches!(self.focus, Focus::Page(_))
+                    && self.page().select.is_some() =>
+            {
+                self.block_key(c)?
+            }
+            _ => match self.focus {
+                Focus::Page(_) => self.page_key(key, n, count)?,
+                Focus::Tree => self.tree_key(key, n)?,
+                Focus::Outline => self.outline_key(key, n),
+            },
+        }
+        Ok(())
+    }
+    fn page_key(&mut self, key: KeyCode, n: isize, count: usize) -> io::Result<()> {
+        let h = self.page().rect.height.max(2) as isize;
+        let selection = self.page().select.is_some();
+        match key {
+            Char('v' | 'q') | Esc if self.page().visual_anchor.is_some() => {
+                self.page_mut().visual_anchor = None;
+            }
+            Char('v') if self.doc().md => {
+                if !selection {
+                    self.select(0);
+                }
+                self.page_mut().visual_anchor = self.page().select;
+            }
+            Char('q') | Esc if selection => self.page_mut().select = None,
+            Char('q') => self.close_win(),
+            Char('j') | Down if selection => self.select(n),
+            Char('k') | Up if selection => self.select(-n),
+            Char('j') | Down | Enter => self.scroll(n),
+            Char('k') | Up => self.scroll(-n),
+            Char('u') => self.scroll(-n * (h / 2)),
+            Char('d') => self.scroll(n * (h / 2)),
+            Char('b') | PageUp => self.scroll(-n * h),
+            Char('f') | PageDown => self.scroll(n * h),
+            Char('G') if count != 0 => {
+                let i = self.doc().at_line(count);
+                self.page_mut().jump(i)
+            }
+            Char('G') => {
+                let p = self.pages.get_mut(&self.win).unwrap();
+                let doc = &self.docs[&p.id];
+                if selection {
+                    p.select_block(doc.blocks.len() - 1, doc, &mut self.library)
+                } else {
+                    p.end(doc, &mut self.library)
+                }
+            }
+            Char('i' | 'o' | 'O') if self.page().visual_anchor.is_some() => {
+                self.notice = "v to return to one block · i edit · o/O insert".into()
+            }
+            Char(c @ ('o' | 'O')) if selection && self.doc().md => {
+                self.start_edit(Some(if c == 'o' {
+                    Insert::Below
+                } else {
+                    Insert::Above
+                }))?
+            }
+            Char('i') if self.doc().md => {
+                if selection {
+                    self.start_edit(None)?
+                } else {
+                    self.select(0)
+                }
+            }
+            Char('i') => self.notice = "Ctrl+E  Open in $EDITOR".into(),
+            Char('m') if self.doc().md || self.doc().media => {
+                self.preview = self.page().media(self.doc());
+                if self.preview.is_none() {
+                    self.notice = "No media in this document".into()
+                }
+            }
+            Char('y') => {
+                if let Some(text) = self.page().snippet() {
+                    self.copy(&text)
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    fn tree_key(&mut self, key: KeyCode, n: isize) -> io::Result<()> {
+        let p = self.tree.selected().map(Path::to_owned);
+        match key {
+            Esc | Char('q') => self.toggle_tree()?,
+            Char('j') | Down => self.tree.step(n),
+            Char('k') | Up => self.tree.step(-n),
+            Char('G') => self.tree.step(isize::MAX),
+            Char('h') | Left => self.tree.up()?,
+            Char('s') => self.tree.root_here()?,
+            Char('I') => self.tree.toggle_ignored(),
+            Char('c') => self.prefix("c"),
+            Char('l' | 'o') | Enter | Right => {
+                if let Some(path) = self.tree.down()? {
+                    if self.pages.len() > 1 {
+                        self.picker = Some(path)
+                    } else {
+                        self.open(&path, 0)?
+                    }
+                }
+            }
+            Char('a') => {
+                self.prompt = Some((Prompt::Create(self.tree.target().into()), String::new()))
+            }
+            Char('p') => {
+                if let Some((src, cut)) = self.tree.clipboard.clone() {
+                    let dir = self.tree.target().to_owned();
+                    let dst = dir.join(src.file_name().unwrap());
+                    if dst.symlink_metadata().is_ok() {
+                        self.prompt = Some((Prompt::Paste(src, cut, dir), tree::name(&dst)))
+                    } else {
+                        self.transfer(src, dst, cut)?
+                    }
+                }
+            }
+            _ => {
+                if let Some(path) = p {
+                    match key {
+                        Char('y' | 'x') => {
+                            let cut = key == Char('x');
+                            self.tree.clipboard = Some((path, cut));
+                            self.notice = if cut {
+                                "Cut · p paste"
+                            } else {
+                                "Copied · p paste"
+                            }
+                            .into()
+                        }
+                        Char('r') => {
+                            let name = tree::name(&path);
+                            self.prompt = Some((Prompt::Rename(path), name))
+                        }
+                        Char('d' | 'D') => {
+                            self.prompt = Some((Prompt::Delete(path), String::new()))
+                        }
+                        _ => (),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn transfer(&mut self, src: PathBuf, dest: PathBuf, cut: bool) -> io::Result<()> {
+        tree::transfer(&src, &dest, cut)?;
+        if cut {
+            for (&id, doc) in &mut self.docs {
+                if let Ok(tail) = doc.path.strip_prefix(&src) {
+                    let target = if tail.as_os_str().is_empty() {
+                        dest.clone()
+                    } else {
+                        dest.join(tail)
+                    };
+                    let next = Doc::load(target)?;
+                    if next.text != doc.text {
+                        self.histories.remove(&id);
+                    }
+                    *doc = next;
+                }
+            }
+            for page in self.pages.values_mut() {
+                page.reset()
+            }
+            self.outline.reset();
+            self.track_heading();
+            self.tree.clipboard = None
+        }
+        self.tree.refresh(Some(&dest))
+    }
+    fn prompt_key(&mut self, k: KeyEvent) -> io::Result<()> {
+        let (what, text) = self.prompt.as_mut().unwrap();
+        match k.code {
+            Esc => {
+                self.prompt = None;
+                return Ok(());
+            }
+            Char('y' | 'Y') if matches!(what, Prompt::Delete(_)) => (),
+            _ if matches!(what, Prompt::Delete(_)) => {
+                self.prompt = None;
+                return Ok(());
+            }
+            Char('u') if k.modifiers.contains(Mods::CONTROL) => {
+                text.clear();
+                return Ok(());
+            }
+            Char(c) => {
+                text.push(c);
+                return Ok(());
+            }
+            Backspace => {
+                text.pop();
+                return Ok(());
+            }
+            Enter if !text.is_empty() => (),
+            _ => return Ok(()),
+        }
+        let (op, text) = self.prompt.take().unwrap();
+        match op {
+            Prompt::Rename(p) => {
+                let dest = p.parent().unwrap().join(text);
+                self.transfer(p, dest, true)?
+            }
+            Prompt::Paste(p, cut, dir) => self.transfer(p, dir.join(text), cut)?,
+            Prompt::Create(dir) => {
+                let dst = dir.join(&text);
+                tree::check_destination(&dst)?;
+                if text.ends_with('/') {
+                    fs::create_dir_all(&dst)?
+                } else {
+                    fs::create_dir_all(dst.parent().unwrap())?;
+                    fs::File::create_new(&dst)?;
+                }
+                self.tree.reveal(&dst)?
+            }
+            Prompt::Delete(path) => {
+                if path.is_symlink() || !path.is_dir() {
+                    fs::remove_file(&path)?
+                } else {
+                    fs::remove_dir_all(&path)?
+                }
+                let removed = self
+                    .docs
+                    .iter()
+                    .filter_map(|(&id, d)| d.path.starts_with(&path).then_some(id))
+                    .collect::<Vec<_>>();
+                for id in removed {
+                    self.close_doc(id)
+                }
+                self.tree.refresh(None)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn windows() -> impl Iterator<Item = char> {
+        "abcdefghijklmnopqrstuvwxyz1234567890".chars()
+    }
+}
