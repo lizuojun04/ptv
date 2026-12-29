@@ -10,7 +10,7 @@ use ratatui::{prelude::*, widgets::Paragraph};
 #[derive(Clone)]
 enum Picture {
     Graphic(Texture),
-    Blocks(std::rc::Rc<DynamicImage>),
+    Blocks(std::sync::Arc<DynamicImage>),
 }
 
 #[derive(Clone)]
@@ -61,6 +61,31 @@ impl Viewer {
             center: (w as f32 / 2., h as f32 / 2.),
             visible: (w as f32, h as f32),
         }
+    }
+
+    pub fn png(&self) -> std::io::Result<Vec<u8>> {
+        use std::io::{Cursor, Error};
+        let (w, h) = self.visible;
+        let x = (self.center.0 - w / 2.) as u32;
+        let y = (self.center.1 - h / 2.) as u32;
+        let decoded;
+        let image = match &self.picture {
+            Picture::Graphic(texture) => {
+                let bytes = texture.png()?;
+                if self.visible == self.size {
+                    return Ok(bytes);
+                }
+                decoded = image::load_from_memory(&bytes).map_err(Error::other)?;
+                &decoded
+            }
+            Picture::Blocks(img) => img.as_ref(),
+        };
+        let mut png = Cursor::new(Vec::new());
+        image
+            .crop_imm(x, y, w as u32, h as u32)
+            .write_to(&mut png, ImageFormat::Png)
+            .map_err(Error::other)?;
+        Ok(png.into_inner())
     }
 
     pub fn adjust(&mut self, key: crossterm::event::KeyCode) {
@@ -162,5 +187,27 @@ mod frame_tests {
             Viewer::frame(data, Mode::Blocks, None).unwrap().picture,
             Picture::Blocks(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn png_uses_the_current_crop_in_both_terminal_modes() {
+        let img = image::RgbImage::from_fn(8, 6, |x, y| image::Rgb([x as u8, y as u8, 0]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, ImageFormat::Png).unwrap();
+        for mode in [Mode::Kitty, Mode::Blocks] {
+            let mut view = Viewer::frame(STANDARD.encode(png.get_ref()), mode, None).unwrap();
+            view.center = (4.5, 3.);
+            view.visible = (3., 2.);
+            let shot = image::load_from_memory(&view.png().unwrap())
+                .unwrap()
+                .to_rgb8();
+            assert_eq!(shot.dimensions(), (3, 2));
+            assert_eq!(shot.get_pixel(0, 0), img.get_pixel(3, 2));
+        }
     }
 }

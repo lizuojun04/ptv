@@ -244,12 +244,17 @@ impl App {
                 "Move · Ctrl+w v/s split · q close · o only",
             ),
             ("i → j/k → i → i", "Select block → Normal → insert"),
+            ("Block / visual   zz", "Center the current block"),
             ("Block   o / O", "Insert new block below / above"),
             ("jk in insert · Esc / q", "Normal → save & select → read"),
             ("v / V / Ctrl+v   y", "Visual / line / rectangle · yank"),
             (":w    :q!", "Save · discard changes since last write"),
             ("Ctrl+e", "Edit the whole file with $EDITOR"),
             ("m   n/p   q/m", "Media · next / previous · back"),
+            (
+                "Media   y / c / Y",
+                "File or PNG · path/source · view/frame",
+            ),
             ("Read   v / y", "Select blocks visually / yank visible code"),
             (
                 "Block   v   j/k   Esc",

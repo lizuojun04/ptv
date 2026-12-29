@@ -1,4 +1,5 @@
 mod insert;
+mod scroll;
 mod shortcuts;
 use super::*;
 use crossterm::event::KeyCode;
@@ -424,7 +425,7 @@ fn padded_preview_in_each_split_and_immediate_jk_move() {
         let row: String = (r.x..r.right()).map(|x| b[(x, r.y)].symbol()).collect();
         let body = "x".repeat(usize::from(r.width) - 4);
         if win == a.win {
-            assert_eq!(row, format!("╭─\u{f061} {body}"));
+            assert_eq!(row, format!("⊙ {body}  "));
         } else {
             assert_eq!(row, format!("  {body}  "));
         }

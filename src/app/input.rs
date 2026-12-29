@@ -162,6 +162,11 @@ impl App {
                 }
                 return Ok(());
             }
+            "z" if key == Char('z') => {
+                let p = self.pages.get_mut(&self.win).unwrap();
+                p.center_selection(&self.docs[&p.id], &mut self.library);
+                return Ok(());
+            }
             "g" if key == Char('g') => {
                 match self.focus {
                     Focus::Tree => self.tree.step(isize::MIN),
@@ -237,6 +242,7 @@ impl App {
             }
             Char('q') | Esc if selection => self.page_mut().select = None,
             Char('q') => self.close_win(),
+            Char('z') if selection => self.prefix("z"),
             Char('j') | Down if selection => self.select(n),
             Char('k') | Up if selection => self.select(-n),
             Char('j') | Down | Enter => self.scroll(n),

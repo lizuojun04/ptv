@@ -39,11 +39,12 @@ def benchmark(binary, count, outline):
             if outline:
                 press(b" o", b"OUTLINE")
                 press(b"\x1bh", b"READ")
+            cursor = "⊙".encode()
             for name, move, marker, reset, after in [
                 ("i", b"i", b"BLOCK", b"q", b"READ"),
-                ("j", b"j", b"Section00000", b"gg", b"Paragraph00000"),
-                ("Down", b"\x1b[B", b"Section00000", b"gg", b"Paragraph00000"),
-                ("k", b"k", b"Paragraph00000", b"\x1b[B", b"Section00000"),
+                ("j", b"j", cursor, b"gg", cursor),
+                ("Down", b"\x1b[B", cursor, b"gg", cursor),
+                ("k", b"k", cursor, b"\x1b[B", cursor),
             ]:
                 if name == "j":
                     press(b"i", b"BLOCK")

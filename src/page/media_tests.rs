@@ -173,3 +173,31 @@ fn scrolling_into_an_estimate_keeps_the_caption_on_screen() {
     assert_eq!(line(&after, "Caption"), 4);
     assert_eq!(images.len(), 1);
 }
+
+#[test]
+fn visual_selection_retains_context_when_a_picture_shrinks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, go) = delayed_picture(640, 10);
+    let doc = document(
+        dir.path(),
+        &format!(
+            "{}![]({url})\n\nCaption\n\n{}",
+            "above\n\n".repeat(20),
+            "below\n\n".repeat(20)
+        ),
+    );
+    let mut lib = Library::new(Mode::Kitty);
+    let mut page = Page::new(0);
+    page.rect = Rect::new(0, 0, 110, 36);
+    page.jump(20);
+    page.select_block(20, &doc, &mut lib);
+    page.visual_anchor = page.select;
+    page.select_block(21, &doc, &mut lib);
+    let (before, _) = paint(&mut page, &doc, &mut lib);
+    assert!(line(&before, "Caption") > 7);
+    go.send(()).unwrap();
+    settle(&mut lib);
+    let (after, _) = paint(&mut page, &doc, &mut lib);
+    assert_eq!(line(&after, "Caption"), 7);
+    assert_eq!(page.selected_blocks(), 20..22);
+}

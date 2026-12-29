@@ -1,3 +1,4 @@
+mod copy;
 use super::*;
 use crate::{graphics::Placement, viewer::Viewer};
 use crossterm::event::KeyCode::{self, *};
@@ -194,7 +195,7 @@ fn load(k: &Key, mode: Mode, measured: &dyn Fn(u32, u32)) -> Result<Loaded, &'st
         output: output.ok_or("[Image decode failed]")?,
         duration: probe.duration,
         finger: Some(hash.finish()),
-        file: motion.map(|_| input),
+        file: Some(input),
     })
 }
 
@@ -370,6 +371,7 @@ pub struct Preview {
     error: Option<String>,
     show_source: bool,
     notice: String,
+    copying: Option<mpsc::Receiver<std::io::Result<&'static str>>>,
 }
 impl Preview {
     pub fn new(keys: Vec<Key>, index: usize) -> Self {
@@ -384,6 +386,7 @@ impl Preview {
             error: None,
             show_source: false,
             notice: String::new(),
+            copying: None,
         }
     }
     pub fn path(&self) -> Option<PathBuf> {
@@ -419,7 +422,8 @@ impl Preview {
         hit
     }
     pub fn tick(&mut self) -> bool {
-        self.player.as_mut().is_some_and(|p| p.tick())
+        let copied = self.poll_copy();
+        self.player.as_mut().is_some_and(|p| p.tick()) || copied
     }
     pub fn key(&mut self, key: KeyCode) -> bool {
         self.notice.clear();
@@ -429,13 +433,7 @@ impl Preview {
                 self.show_source = !self.show_source;
                 (self.x, self.y) = (0, 0)
             }
-            Char('c' | 'y') if entry.kind != Kind::Picture => {
-                let src = entry.source.as_deref().unwrap_or(&entry.src);
-                self.notice = match crate::external::yank(src, std::env::var_os("TMUX").is_some()) {
-                    Ok(()) => "Yanked".into(),
-                    Err(err) => err.to_string(),
-                };
-            }
+            Char(action @ ('c' | 'y' | 'Y')) => self.copy(action),
             Esc | Char('m' | 'q') => return false,
             Char('p' | 'n') => {
                 let n = self.keys.len();
@@ -478,7 +476,7 @@ impl Preview {
             library.get(self.keys[i].clone());
         }
         if let Some(p) = &mut self.player {
-            p.draw(f, images, &page, n > 1);
+            p.draw(f, images, &page, n > 1, &self.notice);
             return;
         }
         let rect = f.area();
@@ -547,14 +545,19 @@ impl Preview {
             hints.push("hjkl pan");
             if key.kind != Kind::Picture {
                 hints.push(if self.show_source {
-                    "s preview  c copy"
+                    "s preview"
                 } else {
-                    "s source  c copy"
+                    "s source"
                 })
             }
             if n > 1 {
                 hints.push("p/n switch")
             }
+            hints.push(match key.kind {
+                Kind::Picture => "y file  c path  Y view",
+                Kind::Table => "c source",
+                _ => "y/Y PNG  c source",
+            });
             hints.push("q/m back");
             while hints.len() > 1 && hints.join("  ").len() + line.width() > usize::from(rect.width)
             {

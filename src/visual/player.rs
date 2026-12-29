@@ -307,6 +307,9 @@ impl Player {
         }
         true
     }
+    pub fn frame(&self) -> Option<&Viewer> {
+        self.image.as_ref()
+    }
     pub fn key(&mut self, key: KeyCode) {
         match key {
             KeyCode::Char(' ') if !self.ended => {
@@ -329,7 +332,14 @@ impl Player {
             self.ended = true
         }
     }
-    pub fn draw(&mut self, f: &mut Frame, images: &mut Vec<Placement>, page: &str, switch: bool) {
+    pub fn draw(
+        &mut self,
+        f: &mut Frame,
+        images: &mut Vec<Placement>,
+        page: &str,
+        switch: bool,
+        notice: &str,
+    ) {
         let r = f.area();
         if r.height < 5 || r.width < 4 {
             return;
@@ -383,6 +393,13 @@ impl Player {
             progress::bar(w, self.position, self.duration.max(1), palette::SAPPHIRE),
             Rect::new(0, y + 1, r.width, 1),
         );
+        if !notice.is_empty() {
+            f.render_widget(
+                Line::from(notice.fg(palette::MINT)),
+                Rect::new(0, y + 2, r.width, 1),
+            );
+            return;
+        }
         let toggle = if self.ended || self.error.is_some() {
             "replay"
         } else if self.paused {
@@ -392,10 +409,10 @@ impl Player {
         };
         let seek = if video { "h/l ±5s  " } else { "" };
         let cycle = if switch { "p/n switch  " } else { "" };
-        let mut keys = format!("Space {toggle}  {seek}{cycle}q/m back");
+        let mut keys = format!("Space {toggle}  {seek}y file  c path  Y frame  {cycle}q/m back");
         if keys.chars().count() > w {
             keys = format!(
-                "Space  {}{}q/m",
+                "Space  {}y/c/Y  {}q/m",
                 if video { "h/l  " } else { "" },
                 if switch { "p/n  " } else { "" }
             );

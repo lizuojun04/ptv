@@ -1,4 +1,5 @@
 mod app;
+mod clipboard;
 mod display;
 mod doc;
 mod editor;
@@ -162,6 +163,19 @@ fn launch() -> io::Result<()> {
     let mut mode = None;
     while let Some(arg) = args.next() {
         match arg.to_str().filter(|_| flags) {
+            Some(
+                kind @ ("--clipboard-text"
+                | "--clipboard-original"
+                | "--clipboard-image"
+                | "--clipboard-file"
+                | "--clipboard-video"),
+            ) => {
+                let result = clipboard::serve(kind, args.next().map(PathBuf::from));
+                if let Err(e) = &result {
+                    println!("{e}");
+                }
+                return result;
+            }
             Some("--picker-preview") => return external::picker::preview(args),
             Some("--picker-grep") => return external::picker::grep(args.next()),
             Some("--help" | "-h") => {

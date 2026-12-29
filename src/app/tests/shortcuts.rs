@@ -160,47 +160,87 @@ fn explorer_s_is_folder_only_and_path_chords_keep_the_file_register() {
 fn rail(b: &ratatui::buffer::Buffer, area: Rect) -> Vec<String> {
     (area.y..area.bottom())
         .map(|y| {
-            let mut s = String::new();
-            for x in area.x..area.x + 4 {
-                let c = &b[(x, y)];
-                assert_eq!(c.bg, Color::Reset);
-                if c.symbol() != " " {
-                    assert_eq!(c.fg, Color::from_u32(0x55a99e));
-                }
-                s.push_str(c.symbol());
+            let c = &b[(area.x, y)];
+            assert_eq!(c.bg, Color::Reset);
+            if c.symbol() != " " {
+                assert_eq!(c.fg, Color::from_u32(0x55a99e));
             }
-            s.trim_end().to_string()
+            c.symbol().trim_end().to_owned()
         })
         .collect()
 }
 
 #[test]
-fn block_selection_wraps_text_and_code_and_restores_the_read_view() {
+fn selection_dims_only_unselected_blocks_without_moving_text() {
     let (_dir, mut a) = setup("first  \nline\n\n~~~python\nx = 2\n~~~\n\n**third**\n\nnext");
     let before = draw(&mut a, 118, 24);
-    keys(&mut a, "i");
-    let single = draw(&mut a, 118, 24);
     let r = a.page().rect;
-    assert_eq!(&rail(&single, r)[..4], ["╭─\u{f061}", "╰─", "", ""]);
-    assert_eq!(single[(4, r.y)].fg, before[(2, r.y)].fg);
-    assert_eq!(single[(4, r.y)].bg, Color::Reset);
-    assert_ne!(single[(4, r.y + 7)].fg, before[(2, r.y + 7)].fg);
-    keys(&mut a, "vjj");
-    let multi = draw(&mut a, 118, 24);
-    assert_eq!(
-        &rail(&multi, r)[..9],
-        ["╭─", "│", "│", "├─", "│", "│", "│", "╰─\u{f061}", ""]
-    );
-    for y in r.y..=r.y + 7 {
-        for x in 4..r.right() {
-            assert_eq!(multi[(x, y)], before[(x - 2, y)]);
+    for (action, markers, bright) in [
+        ("i", ["⊙", "", "", "", "", "", "", "", ""], 0..2),
+        ("vjj", ["○", "│", "│", "○", "│", "│", "│", "⊙", ""], 0..8),
+        ("k", ["○", "│", "│", "⊙", "", "", "", "", ""], 0..6),
+        ("jvvkk", ["⊙", "│", "│", "○", "│", "│", "│", "○", ""], 0..8),
+        ("jj", ["", "", "", "", "", "", "", "⊙", ""], 7..8),
+    ] {
+        keys(&mut a, action);
+        let b = draw(&mut a, 118, 24);
+        assert_eq!(&rail(&b, r)[..9], markers);
+        for y in r.y..r.bottom() {
+            for x in r.x + 1..r.right() {
+                let original = &before[(x, y)];
+                let cell = &b[(x, y)];
+                if bright.contains(&(y - r.y)) || original.symbol() == " " {
+                    assert_eq!(cell, original);
+                } else {
+                    assert_eq!(cell.symbol(), original.symbol());
+                    assert_eq!(cell.bg, original.bg);
+                    assert_ne!(cell.fg, original.fg);
+                }
+            }
         }
+        assert_eq!(b[(r.x + 2, r.y + 9)].fg, Color::Rgb(150, 161, 169));
     }
-    keys(&mut a, "k");
-    let multi = draw(&mut a, 118, 24);
-    assert_eq!(&rail(&multi, r)[3..7], ["├─\u{f061}", "│", "╰─", ""]);
     keys(&mut a, "qq");
     assert_eq!(draw(&mut a, 118, 24), before);
+}
+
+#[test]
+fn kitty_nodes_connect_in_both_directions_and_reuse_one_cursor_overlay() {
+    use crate::graphics::{ANCHOR, Graphics};
+
+    for mode in [Mode::Kitty, Mode::Tmux] {
+        let (_dir, mut a) = setup("first\n\nsecond\n\nthird");
+        a.library = Library::new(mode);
+        let mut term = Terminal::new(TestBackend::new(64, 10)).unwrap();
+        let mut graphics = Graphics::default();
+        for (action, cursor) in [("v2j", 5), ("vv2k", 1), ("v", 1), ("q", 0)] {
+            keys(&mut a, action);
+            let mut images = vec![];
+            term.draw(|f| a.draw(f, &mut images)).unwrap();
+            let b = term.backend().buffer();
+            let mut bytes = vec![];
+            graphics.sync(&mut bytes, b.area, &images).unwrap();
+            let output = String::from_utf8(bytes).unwrap();
+            assert_eq!(output.contains("a=t,"), action == "v2j");
+            if cursor == 0 {
+                assert!(images.is_empty());
+                assert!(output.contains("a=d,"));
+                continue;
+            }
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].area, Rect::new(0, cursor, 1, 1));
+            assert_eq!(b[(1, cursor)].symbol() == ANCHOR, mode == Mode::Tmux);
+            if action == "v" {
+                assert_eq!(b[(0, 1)].symbol(), "\u{f5ef}");
+            } else {
+                assert_eq!(
+                    &rail(b, a.page().rect)[..5],
+                    ["\u{f5f7}", "│", "\u{f5fb}", "│", "\u{f5f9}"]
+                );
+                assert_eq!(output.contains("H=-1"), mode == Mode::Tmux);
+            }
+        }
+    }
 }
 
 #[test]
@@ -208,10 +248,28 @@ fn visual_rail_continues_through_the_viewport_edges() {
     let (_dir, mut a) = setup("first\n\nsecond\n\nthird\n\nfourth");
     keys(&mut a, "ivjj");
     let b = draw(&mut a, 48, 6);
-    assert_eq!(rail(&b, a.page().rect), ["│", "├─", "│", "╰─\u{f061}"]);
+    assert_eq!(rail(&b, a.page().rect), ["│", "○", "│", "⊙"]);
     keys(&mut a, "vvkk");
     let b = draw(&mut a, 48, 6);
-    assert_eq!(rail(&b, a.page().rect), ["╭─\u{f061}", "│", "├─", "│"]);
+    assert_eq!(rail(&b, a.page().rect), ["⊙", "│", "○", "│"]);
+}
+
+#[test]
+fn entering_selection_does_not_rewind_a_partial_block_or_a_spacer() {
+    let (_dir, mut a) = setup("top  \nmiddle  \nbottom\n\nnext");
+    keys(&mut a, "j");
+    for (action, index, y) in [("i", 0, 0), ("qjjv", 1, 1)] {
+        keys(&mut a, action);
+        assert_eq!(a.page().select, Some(index));
+        assert_eq!(a.page().pos.block, 0);
+        assert_eq!(a.page().pos.row, 1 + 2 * index);
+        let b = draw(&mut a, 118, 24);
+        assert_eq!(rail(&b, a.page().rect)[y], "⊙");
+        assert_eq!(
+            b[(2, a.page().rect.y + y as u16)].symbol(),
+            if index == 0 { "m" } else { "n" }
+        );
+    }
 }
 
 #[test]
@@ -220,7 +278,7 @@ fn block_cursor_skips_spacers_and_stays_visible_inside_a_tall_block() {
     keys(&mut a, "i");
     key(&mut a, Char('d'), Mods::CONTROL);
     assert_eq!(a.page().select, Some(6));
-    assert!(screen(&mut a).contains("──\u{f061} row"));
+    assert!(screen(&mut a).contains("⊙ row"));
     key(&mut a, Char('u'), Mods::CONTROL);
     assert_eq!(a.page().select, Some(0));
 
@@ -229,9 +287,8 @@ fn block_cursor_skips_spacers_and_stays_visible_inside_a_tall_block() {
     key(&mut a, Char('d'), Mods::CONTROL);
     let b = draw(&mut a, 118, 24);
     let bars = rail(&b, a.page().rect);
-    assert_eq!(bars[0], "├─\u{f061}");
-    assert_eq!(bars[18], "╰─");
-    assert_eq!(bars[19], "");
+    assert_eq!(bars[0], "⊙");
+    assert!(bars[1..].iter().all(String::is_empty));
 }
 
 #[test]
@@ -252,7 +309,8 @@ fn read_v_starts_visual_at_the_current_block_without_opening_an_editor() {
     assert_eq!(a.page().select, Some(2));
     key(&mut a, Esc, Mods::NONE);
     assert!(screen(&mut a).contains("READ"));
-    keys(&mut a, "vky");
+    assert_eq!(a.page().pos.block, 0);
+    keys(&mut a, "2jvky");
     assert_eq!(a.block_register.as_deref(), Some("first\n\nsecond"));
 }
 
@@ -263,19 +321,19 @@ fn visual_selection_tracks_cursor_in_both_directions_and_cancels_in_stages() {
     assert_eq!(a.page().selected_blocks(), 1..4);
     let rendered = screen(&mut a);
     assert!(rendered.contains("VISUAL · 3"), "{rendered}");
-    assert_eq!(rendered.matches('\u{f061}').count(), 1);
-    assert!(rendered.contains("╰─\u{f061} last"));
+    assert_eq!(rendered.matches('⊙').count(), 1);
+    assert!(rendered.contains("⊙ last"));
     let buf = draw(&mut a, 118, 24);
     for (_, y) in a.page().visible.iter().copied() {
-        assert_eq!(buf[(4, a.page().rect.y + y as u16)].bg, Color::Reset);
+        assert_eq!(buf[(2, a.page().rect.y + y as u16)].bg, Color::Reset);
     }
     keys(&mut a, "kgg");
     assert_eq!(a.page().selected_blocks(), 0..2);
-    assert!(screen(&mut a).contains("╭─\u{f061} first"));
+    assert!(screen(&mut a).contains("⊙ first"));
     keys(&mut a, "v");
     assert_eq!(a.page().visual_anchor, None);
     assert_eq!(a.page().select, Some(0));
-    assert!(screen(&mut a).contains("──\u{f061} first"));
+    assert!(screen(&mut a).contains("⊙ first"));
     keys(&mut a, "vGq");
     assert_eq!(a.page().selected_blocks(), 3..4);
     keys(&mut a, "vgg");

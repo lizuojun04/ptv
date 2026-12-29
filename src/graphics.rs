@@ -6,8 +6,8 @@ use std::{
     env,
     io::{self, Cursor, Write},
     process::Command,
-    rc::{Rc, Weak},
     sync::atomic::{AtomicU32, Ordering},
+    sync::{Arc, Weak},
 };
 
 pub const ANCHOR: &str = "\u{10eeee}\u{305}\u{305}";
@@ -82,9 +82,10 @@ pub fn cell_size() -> (f32, f32) {
 #[derive(Clone)]
 pub struct Texture {
     id: u32,
-    png: Rc<String>,
+    png: Arc<String>,
     tmux: bool,
     playback: bool,
+    over_text: bool,
     pixels: usize,
 }
 
@@ -124,8 +125,14 @@ impl Texture {
         self.png.capacity()
     }
 
+    pub fn png(&self) -> io::Result<Vec<u8>> {
+        STANDARD
+            .decode(self.png.as_bytes())
+            .map_err(io::Error::other)
+    }
+
     pub fn fit(&self, width: u32, height: u32) -> Option<Self> {
-        let bytes = STANDARD.decode(self.png.as_bytes()).ok()?;
+        let bytes = self.png().ok()?;
         let image = image::load_from_memory_with_format(&bytes, ImageFormat::Png).ok()?;
         let scaled = image.thumbnail(width, height);
         let mut canvas = image::RgbaImage::new(width, height);
@@ -156,10 +163,16 @@ impl Texture {
         Self {
             id,
             pixels,
-            png: Rc::new(png),
+            png: Arc::new(png),
             tmux,
             playback: false,
+            over_text: false,
         }
+    }
+
+    pub fn over_text(mut self) -> Self {
+        self.over_text = true;
+        self
     }
 
     pub fn playback(mut self) -> Self {
@@ -194,7 +207,9 @@ impl Texture {
             anchor = anchor.checked_add(1).unwrap_or(16);
         }
         if self.tmux {
-            f.buffer_mut()[(area.x, area.y)]
+            // Keep the glyph intact by anchoring the overlay in the blank cell to its right.
+            let x = area.x + u16::from(self.over_text);
+            f.buffer_mut()[(x, area.y)]
                 .set_symbol(ANCHOR)
                 .set_fg(Color::Indexed(anchor));
         }
@@ -259,6 +274,9 @@ impl Placement {
         }
         if self.texture.tmux {
             cmd.push_str(&format!(",P={},Q=1", self.anchor));
+            if self.texture.over_text {
+                cmd.push_str(",H=-1");
+            }
             self.command(out, &cmd)
         } else {
             write!(out, "\x1b7\x1b[{};{}H", a.y + 1, a.x + 1)?;
@@ -268,7 +286,7 @@ impl Placement {
     }
 
     fn same_image(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.texture.png, &other.texture.png)
+        Arc::ptr_eq(&self.texture.png, &other.texture.png)
     }
     fn unchanged(&self, other: &Self) -> bool {
         self.same_image(other)
@@ -368,7 +386,7 @@ impl Graphics {
                 continue;
             }
             let upload = Upload {
-                png: Rc::downgrade(&t.png),
+                png: Arc::downgrade(&t.png),
                 bytes: t.pixels,
                 tmux: t.tmux,
             };

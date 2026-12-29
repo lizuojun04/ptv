@@ -1,6 +1,6 @@
 use crate::{
     doc::Doc,
-    graphics::Placement,
+    graphics::{Mode, Placement},
     palette, rich,
     visual::{Diagram, Library, Preview},
 };
@@ -12,6 +12,7 @@ use std::{
 };
 
 mod edit;
+mod scroll;
 mod selection;
 pub use edit::EditSpan;
 
@@ -117,6 +118,7 @@ pub struct Page {
     pub pos: Anchor,
     pub select: Option<usize>,
     pub visual_anchor: Option<usize>,
+    follow_selection: bool,
     history: HashMap<usize, Anchor>,
     cache: LruCache<usize, Render>,
     width: usize,
@@ -131,6 +133,7 @@ impl Page {
             pos: Anchor::default(),
             select: None,
             visual_anchor: None,
+            follow_selection: false,
             history: HashMap::new(),
             cache: LruCache::new(384.try_into().unwrap()),
             width: 80,
@@ -176,7 +179,8 @@ impl Page {
     pub fn jump(&mut self, idx: usize) {
         self.pos = Anchor { block: idx, row: 0 };
         if self.select.is_some() {
-            self.select = Some(idx)
+            self.select = Some(idx);
+            self.follow_selection = true;
         }
     }
     pub fn moved(&mut self, id: usize, old: &Doc, next: &Doc) {
@@ -260,64 +264,6 @@ impl Page {
     }
     fn rows(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> usize {
         self.block(doc, i, lib).lines.len() + usize::from(doc.md && i + 1 < doc.blocks.len())
-    }
-    pub fn scroll(&mut self, n: isize, doc: &Doc, lib: &mut Library) {
-        self.scroll_rows(n, doc, lib);
-        if self.select.is_some() {
-            if self.pos.row == self.block(doc, self.pos.block, lib).lines.len() {
-                self.scroll_rows(n.signum(), doc, lib);
-            }
-            self.select = Some(self.pos.block);
-        }
-    }
-    fn scroll_rows(&mut self, n: isize, doc: &Doc, lib: &mut Library) {
-        let mut i = self.pos.block;
-        let mut y = self.pos.row as isize + n;
-        while y < 0 && i > 0 {
-            i -= 1;
-            y += self.rows(doc, i, lib) as isize
-        }
-        while i + 1 < doc.blocks.len() {
-            let len = self.rows(doc, i, lib) as isize;
-            if y < len {
-                break;
-            }
-            y -= len;
-            i += 1
-        }
-        self.pos = Anchor {
-            block: i,
-            row: (y.max(0) as usize).min(self.rows(doc, i, lib) - 1),
-        };
-    }
-    pub fn end(&mut self, doc: &Doc, lib: &mut Library) {
-        self.jump(doc.blocks.len() - 1);
-        self.pos.row = self.rows(doc, self.pos.block, lib) - 1;
-        self.scroll_rows(1 - self.rect.height as isize, doc, lib);
-    }
-    fn reveal(&mut self, i: usize, doc: &Doc, lib: &mut Library) {
-        self.jump(i);
-        if self.visual_anchor.is_some_and(|anchor| anchor < i) {
-            let lines = self.block(doc, i, lib).lines.len() as isize;
-            let height = self.rect.height as isize;
-            if lines < height {
-                self.scroll_rows(lines - height, doc, lib);
-            }
-        }
-    }
-    pub fn select_block(&mut self, i: usize, doc: &Doc, lib: &mut Library) {
-        self.select = Some(i);
-        let Some((_, y)) = self.visible.iter().find(|(b, _)| *b == i).copied() else {
-            self.reveal(i, doc, lib);
-            return;
-        };
-        let height = self.rect.height.max(1) as isize;
-        let len = self.rows(doc, i, lib) as isize;
-        if y < 0 || len >= height {
-            self.jump(i)
-        } else if y + len > height {
-            self.scroll_rows(y + len - height, doc, lib)
-        }
     }
     pub fn media(&self, doc: &Doc) -> Option<Preview> {
         let mut keys = vec![];
@@ -416,7 +362,7 @@ impl Page {
         assets: &mut Vec<PathBuf>,
         edit: Option<&mut EditSpan>,
     ) {
-        let mut r = self.content_rect();
+        let r = self.content_rect();
         if r.is_empty() {
             return;
         }
@@ -425,9 +371,6 @@ impl Page {
             &*span
         });
         let selecting = edit.is_none() && self.select.is_some();
-        if selecting {
-            r.x = self.rect.right() - r.width;
-        }
         let w = (r.width as usize).max(1);
         if self.width != w {
             self.width = w;
@@ -474,15 +417,21 @@ impl Page {
                     i = self.pos.block;
                     y = -(self.pos.row as isize);
                 }
-            } else if sel < i || before >= r.height as isize {
-                self.reveal(sel, doc, lib);
+            } else {
+                self.keep_visible(sel, before, doc, lib);
                 i = self.pos.block;
                 y = -(self.pos.row as isize);
             }
         }
         let previous = std::mem::take(&mut self.visible);
-        let rail = selection::Rail {
-            area: Rect::new(self.rect.x, r.y, r.x - self.rect.x, r.height),
+        let margin = r.x - self.rect.x;
+        let mut rail = selection::Rail {
+            area: Rect::new(self.rect.x, r.y, margin, r.height),
+            mode: if margin < 2 && lib.mode == Mode::Tmux {
+                Mode::Blocks
+            } else {
+                lib.mode
+            },
             blocks: self.selected_blocks(),
             cursor: self.current(),
         };
@@ -546,8 +495,9 @@ impl Page {
                     );
                 }
             }
-            if selected && y < measured.height as isize {
-                rail.draw(f, i, y, block.lines.len(), h);
+            if selected {
+                rail.area.height = measured.height;
+                rail.draw(f, i, y, h, images);
             }
             block.paint(f, doc, measured, y, images, assets);
             if selecting && !selected {

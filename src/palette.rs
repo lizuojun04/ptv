@@ -145,7 +145,7 @@ pub fn apply_theme(buffer: &mut Buffer, theme: &str) {
 pub fn mute_row(buffer: &mut Buffer, row: Rect) {
     let start = buffer.index_of(row.x, row.y);
     for cell in &mut buffer.content[start..start + row.width as usize] {
-        if !matches!(cell.symbol(), " " | "▀") {
+        if !matches!(cell.symbol(), " " | "▀" | crate::graphics::ANCHOR) {
             cell.modifier.insert(Modifier::DIM);
         }
     }
