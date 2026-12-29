@@ -1062,7 +1062,7 @@ dependencies = [
 [[package]]
 name = "pt-markdown"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-markdown.git?rev=3c3742dac0989a90576cc5ca4d68f2e8daccd7bd#3c3742dac0989a90576cc5ca4d68f2e8daccd7bd"
+source = "git+https://github.com/lizuojun04/pt-markdown.git?rev=7fc21026ed2b83bcbd98062f31cd8abc0d21517b#7fc21026ed2b83bcbd98062f31cd8abc0d21517b"
 dependencies = [
  "base64 0.22.1",
  "crossterm",

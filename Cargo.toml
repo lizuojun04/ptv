@@ -6,7 +6,7 @@ rust-version = "1.89"
 license = "AGPL-3.0-only"
 
 [dependencies]
-pt-markdown = { git = "https://github.com/lizuojun04/pt-markdown.git", rev = "3c3742dac0989a90576cc5ca4d68f2e8daccd7bd" }
+pt-markdown = { git = "https://github.com/lizuojun04/pt-markdown.git", rev = "7fc21026ed2b83bcbd98062f31cd8abc0d21517b" }
 lru = "0.12.5"
 ratatui = "0.29"
 crossterm = "0.28"
