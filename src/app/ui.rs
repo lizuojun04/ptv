@@ -93,12 +93,20 @@ impl App {
             }
         }
     }
+    fn editor_area(&self) -> Option<Rect> {
+        let grid = self.page().edit_rect;
+        (grid.width >= 12 && grid.height >= 3).then_some(grid)
+    }
+    pub fn editor_cursor(&self) -> Option<(Position, &str)> {
+        let editor = self.editor.as_ref()?;
+        editor.change()?;
+        Some((editor.cursor(self.editor_area()?)?, editor.mode()))
+    }
     pub fn paint_editor(&mut self, f: &mut Frame) -> [Rect; 2] {
         let area = f.area();
-        let grid = self.page().edit_rect.intersection(area);
-        if area.height < 4 || grid.width < 12 || grid.height < 3 {
+        let Some(grid) = self.editor_area() else {
             return [Rect::default(); 2];
-        }
+        };
         let editor = self.editor.as_mut().unwrap();
         let status = editor.mode_changed();
         let grid = editor.draw(f, grid, false);
@@ -313,6 +321,7 @@ impl App {
         )
     }
     pub fn draw(&mut self, f: &mut Frame, images: &mut Vec<Placement>) {
+        self.page_mut().edit_rect = Rect::default();
         let area = f.area();
         if area.width < 12 || area.height < 4 {
             f.render_widget("PTV", area);
@@ -502,16 +511,13 @@ impl App {
             .renderer
             .plugins()
             .apply_cells(&mut f.buffer_mut().content);
-        if editing {
-            let area = self.page().edit_rect.intersection(f.area());
+        if editing && let Some(area) = self.editor_area() {
             let e = self.editor.as_mut().unwrap();
-            if area.width >= 12 && area.height >= 3 {
-                if let Err(err) = e.resize(area.width, area.height) {
-                    self.notice = err.to_string()
-                }
-                images.retain(|p| !p.area.intersects(area));
-                e.draw(f, area, true);
+            if let Err(err) = e.resize(area.width, area.height) {
+                self.notice = err.to_string()
             }
+            images.retain(|p| !p.area.intersects(area));
+            e.draw(f, area, true);
         }
     }
 }

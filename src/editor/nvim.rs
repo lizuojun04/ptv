@@ -1,6 +1,6 @@
 // The embedded UI grid is scoped to a single Markdown block. Neovim owns all
 // editing state, including the undo graph, registers, visual modes and motions.
-use crate::{doc::Change, palette};
+use crate::doc::Change;
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
 use ratatui::{prelude::*, widgets::Clear};
 use rmpv::Value as V;
@@ -384,12 +384,7 @@ impl Nvim {
                 self.damage = 0..self.size.1;
             }
             "grid_cursor_goto" => {
-                let pos = (num(&a[2]), num(&a[1]));
-                if pos != self.cursor {
-                    self.mark(self.cursor.1);
-                    self.mark(pos.1);
-                    self.cursor = pos;
-                }
+                self.cursor = (num(&a[2]), num(&a[1]));
             }
             "grid_line" => {
                 let (mut x, y) = (num(&a[2]), num(&a[1]));
@@ -431,6 +426,9 @@ impl Nvim {
             _ => (),
         }
     }
+    pub fn cursor(&self) -> Option<(u16, u16)> {
+        self.ready.then_some(self.cursor)
+    }
     pub fn draw(&mut self, f: &mut Frame, r: Rect, full: bool) -> Rect {
         self.mode_changed = false;
         let rows = if full {
@@ -463,11 +461,6 @@ impl Nvim {
             let start = buf.index_of(r.x, r.y + y);
             let src = self.grid.index_of(0, y);
             buf.content[start..start + w].clone_from_slice(&self.grid.content[src..src + w]);
-        }
-        if self.cursor.0 < r.width && self.cursor.1 < end && self.cursor.1 >= rows.start {
-            f.buffer_mut()[(r.x + self.cursor.0, r.y + self.cursor.1)]
-                .set_bg(palette::MINT)
-                .set_fg(Color::Black);
         }
         area
     }

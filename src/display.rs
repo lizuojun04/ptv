@@ -1,11 +1,18 @@
 use crate::{app::App, graphics::Placement};
+use crossterm::{
+    cursor::{Hide, MoveTo, SetCursorStyle, Show},
+    queue,
+};
 use ratatui::{
     Terminal,
     backend::Backend,
     buffer::{Buffer, Cell},
     layout::Rect,
 };
-use std::io;
+use std::{
+    io,
+    mem::{Discriminant, discriminant},
+};
 use unicode_width::UnicodeWidthStr;
 
 fn width(cell: &Cell) -> u16 {
@@ -49,9 +56,35 @@ fn changes<'a>(
 #[derive(Default)]
 pub struct Display {
     last: Buffer,
+    cursor: Option<Discriminant<SetCursorStyle>>,
 }
 
 impl Display {
+    // The diff can end on any cell, even when only the footer changed.
+    pub fn flush(&mut self, out: &mut impl io::Write, app: &App) -> io::Result<()> {
+        if let Some((pos, mode)) = app.editor_cursor() {
+            let style = match mode {
+                "insert" | "cmdline" | "cmdline_normal" | "cmdline_insert" => {
+                    SetCursorStyle::SteadyBar
+                }
+                "replace" | "cmdline_replace" => SetCursorStyle::SteadyUnderScore,
+                _ => SetCursorStyle::SteadyBlock,
+            };
+            if self.cursor != Some(discriminant(&style)) {
+                queue!(out, style)?;
+                if self.cursor.is_none() {
+                    queue!(out, Show)?;
+                }
+                self.cursor = Some(discriminant(&style));
+            }
+            queue!(out, MoveTo(pos.x, pos.y))?;
+        } else {
+            queue!(out, Hide)?;
+            self.cursor = None;
+        }
+        out.flush()
+    }
+
     pub fn draw(
         &mut self,
         term: &mut Terminal<impl Backend>,
@@ -71,8 +104,6 @@ impl Display {
             .draw(changes(&self.last, &next, viewport))?;
         std::mem::swap(&mut next, &mut self.last);
         *term.current_buffer_mut() = next;
-        term.hide_cursor()?;
-        term.backend_mut().flush()?;
         Ok(viewport)
     }
 
@@ -92,8 +123,7 @@ impl Display {
             }
         }
         *term.current_buffer_mut() = next;
-        term.hide_cursor()?;
-        term.backend_mut().flush()
+        Ok(())
     }
 }
 

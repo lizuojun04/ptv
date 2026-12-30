@@ -3,6 +3,7 @@ import argparse
 import fcntl
 import os
 import pty
+import re
 import select
 import statistics
 import struct
@@ -30,7 +31,7 @@ def measure(binary, legacy, count, delay):
             start = time.perf_counter_ns()
             if keys:
                 os.write(master, keys)
-            while marker not in data or not data.endswith(b"\x1b[?25l"):
+            while marker not in data or not re.search(rb"\x1b\[(?:\?25l|\d+;\d+H)\Z", data):
                 if not select.select([master], [], [], 2)[0]:
                     raise RuntimeError((keys, marker, data[-700:]))
                 data += os.read(master, 65536)
@@ -57,12 +58,12 @@ def measure(binary, legacy, count, delay):
                 if i:
                     timings.setdefault("normal+i", []).append(opened + inserted)
                 press(b"\x1b", b"NORMAL")
-                press(b"j", b"mS", "normal j")
-                press(b"k", b"mF", "normal k")
+                press(b"j", b"mS" if legacy else b"\x1b[3;3H", "normal j")
+                press(b"k", b"mF" if legacy else b"\x1b[2;3H", "normal k")
                 press(b"i", b"INSERT")
                 press(b"X", b"X", "type X")
-                press(b"j", b"\x1b[2;4H", "type j")
-                press(b"\x7f\x7f", b"mF")
+                press(b"j", b"\x1b[2;4H" if legacy else b"\x1b[2;5H", "type j")
+                press(b"\x7f\x7f", b"mF" if legacy else b"\x1b[2;3H")
                 press(b"jk", b"NORMAL", "jk")
                 press(b"\x1b", b"BLOCK", "leave")
             assert doc.read_text().startswith("First line\nSecond line")

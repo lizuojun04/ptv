@@ -46,7 +46,7 @@ pub fn clip(text: String, width: u16, tail: bool) -> String {
 }
 
 use crossterm::{
-    cursor::Show,
+    cursor::{SetCursorStyle, Show},
     event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
@@ -73,6 +73,7 @@ impl Drop for Screen {
             stdout(),
             DisableBracketedPaste,
             event::DisableFocusChange,
+            SetCursorStyle::DefaultUserShape,
             Show,
             LeaveAlternateScreen
         );
@@ -144,6 +145,7 @@ fn run(app: &mut app::App) -> io::Result<()> {
             }
             placements.clear();
             let viewport = display.draw(&mut term, app, &mut placements)?;
+            display.flush(term.backend_mut(), app)?;
             graphics.sync(term.backend_mut(), viewport, &placements)?;
             dirty = false;
             if prepare && app.editor_file().is_file() {
@@ -152,6 +154,7 @@ fn run(app: &mut app::App) -> io::Result<()> {
             }
         } else if repaint && app.editing() {
             display.update_editor(&mut term, app)?;
+            display.flush(term.backend_mut(), app)?;
         }
         if app.wait_input()? {
             let input = event::read()?;

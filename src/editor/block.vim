@@ -62,7 +62,7 @@ endfunction
 function! s:mode() abort
   let s:last_j = []
   let kind = mode()
-  call s:emit(['mode', kind ==# 'i' ? 'insert' : kind =~# "^[vV\<C-V>]" ? 'visual' : kind ==# 'c' ? 'cmdline' : 'normal'])
+  call s:emit(['mode', kind ==# 'i' ? 'insert' : kind ==# 'R' ? 'replace' : kind =~# "^[vV\<C-V>]" ? 'visual' : kind ==# 'c' ? 'cmdline' : 'normal'])
 endfunction
 function! s:j() abort
   let s:last_j = [reltime(), line('.'), col('.')]

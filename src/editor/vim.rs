@@ -316,6 +316,11 @@ impl Vim {
         }
         updates
     }
+    pub fn cursor(&self) -> Option<(u16, u16)> {
+        let screen = self.terminal.screen();
+        let (row, col) = screen.cursor_position();
+        (self.ready && !screen.hide_cursor()).then_some((col, row))
+    }
     pub fn draw(&mut self, f: &mut Frame, r: Rect) -> Rect {
         self.mode_changed = false;
         f.render_widget(Clear, r);
@@ -326,7 +331,6 @@ impl Vim {
             return r;
         }
         let screen = self.terminal.screen();
-        let cursor = screen.cursor_position();
         for y in 0..r.height {
             for x in 0..r.width {
                 let Some(cell) = screen.cell(y, x) else {
@@ -347,9 +351,6 @@ impl Vim {
                     if on {
                         dest.modifier.insert(m);
                     }
-                }
-                if cursor == (y, x) && !screen.hide_cursor() {
-                    dest.set_bg(crate::palette::MINT).set_fg(Color::Black);
                 }
             }
         }

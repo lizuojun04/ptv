@@ -57,6 +57,13 @@ impl Editor {
             Self::Vim(v) => v.mode_changed,
         }
     }
+    pub fn cursor(&self, area: Rect) -> Option<Position> {
+        let (x, y) = match self {
+            Self::Neovim(v) => v.cursor(),
+            Self::Vim(v) => v.cursor(),
+        }?;
+        (x < area.width && y < area.height).then(|| Position::new(area.x + x, area.y + y))
+    }
     pub fn change(&self) -> Option<&Change> {
         match self {
             Self::Neovim(v) => v.change.as_ref(),

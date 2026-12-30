@@ -41,14 +41,15 @@ def main(binary, vim_only=False):
             stdin=slave, stdout=slave, stderr=slave,
         )
 
-        def expect(token):
+        def expect(*tokens):
             deadline = time.monotonic() + 5
             text = bytearray()
-            while token not in text:
+            while not all(token in text for token in tokens):
                 ready = select.select([master], [], [], max(0, deadline - time.monotonic()))[0]
                 if not ready:
-                    raise AssertionError((token, text[-500:]))
+                    raise AssertionError((tokens, text[-500:]))
                 text += os.read(master, 65536)
+            return text
 
         def copied(keys, value):
             os.write(master, keys)
@@ -70,16 +71,26 @@ def main(binary, vim_only=False):
             replacement.replace(doc)
             expect(b"UPLOADED")
             os.write(master, b"v")
-            expect(b"VISUAL")
+            expect(b"VISUAL", b"\x1b[?25l")
             copied(b"jy", "# UPLOADED\n\nBody")
             os.write(master, b"q")
             expect(b"READ")
             os.write(master, b"ii")
-            expect(b"NORMAL")
+            expect(b"NORMAL", b"\x1b[2 q", b"\x1b[?25h", b"\x1b[2;3H")
+            os.write(master, b"$")
+            assert b"\x1b[?25l" not in expect(b"\x1b[2;12H")
+            os.write(master, b"0")
+            expect(b"\x1b[2;3H")
+            os.write(master, b":")
+            expect(b"\x1b[6 q", b"\x1b[8;4H")
+            os.write(master, b"\x1b")
+            expect(b"\x1b[2 q", b"\x1b[2;3H")
             os.write(master, b"\x1b[B\x1b[Ajki")
-            expect(b"INSERT")
-            os.write(master, b"New jkqq")
-            expect(b"READ")
+            expect(b"INSERT", b"\x1b[6 q")
+            os.write(master, "中".encode())
+            expect(b"\x1b[2;5H")
+            os.write(master, b"\x7fNew jkqq")
+            expect(b"READ", b"\x1b[?25l")
             assert doc.read_text() == "New # UPLOADED\n\nBody\n"
             original = doc.read_text()
             copied(b"iy", "New # UPLOADED")
@@ -114,6 +125,7 @@ def main(binary, vim_only=False):
             os.write(master, b" w")
             expect(b"Open a file")
             os.write(master, b"Q")
+            expect(b"\x1b[0 q", b"\x1b[?25h")
             assert app.wait(timeout=3) == 0
             assert termios.tcgetattr(slave)[3] & termios.ICANON
         finally:

@@ -571,6 +571,33 @@ fn closing_split_reindexes_outline_of_remaining_doc() {
 }
 
 #[test]
+fn editor_cursor_tracks_split_offset_and_disappears_without_a_grid() {
+    let (_dir, mut a) = setup("中文");
+    key(&mut a, Char('w'), Mods::CONTROL);
+    keys(&mut a, "v");
+    key(&mut a, Char('l'), Mods::ALT);
+    keys(&mut a, "i");
+    assert!(a.editor_cursor().is_none());
+    keys(&mut a, "i");
+    wait(&mut a, |a, _| a.editor_cursor().is_some());
+    keys(&mut a, "l");
+    wait(&mut a, |a, _| {
+        a.editor_cursor()
+            .is_some_and(|(p, _)| p.x == a.page().rect.x + 4)
+    });
+    for width in [118, 10, 76] {
+        let buf = draw(&mut a, width, 24);
+        if width == 10 {
+            assert!(a.editor_cursor().is_none());
+        } else {
+            let (pos, _) = a.editor_cursor().unwrap();
+            assert!(pos.x > width / 2);
+            assert_eq!(buf[pos].symbol(), "文");
+        }
+    }
+}
+
+#[test]
 fn incremental_edit_preserves_preview_and_matches_full_redraw() {
     let (_t, mut a) = setup("## Title\n\nFirst\nSecond\n\nTail");
     let mut term = Terminal::new(TestBackend::new(118, 24)).unwrap();
