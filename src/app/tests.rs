@@ -234,6 +234,41 @@ fn colors_and_wrapped_blocks_follow_tide() {
 }
 
 #[test]
+fn editor_keeps_markdown_source_visible_and_colors_reused_blocks() {
+    let (_dir, mut app) = setup(
+        "### Title\n\n**采样** 和 `lux`\n\n- [x] done\n- [ ] next\n\n```python\nprint(123)\n```",
+    );
+    keys(&mut app, "igg");
+    for (source, colors) in [
+        ("### Title", [("#", 0x6c8ba2), ("T", 0xe08ba0)]),
+        ("**采", [("采", 0x74d6c1), ("l", 0x22b0bf)]),
+        ("- [x] done", [("x", 0x84deaf), ("[", 0x89a1b6)]),
+        ("print(123)", [("p", 0x74d6c1), ("1", 0xf2bd84)]),
+    ] {
+        keys(&mut app, "i");
+        wait(&mut app, |a, s| {
+            a.editor_cursor().is_some() && s.contains(source)
+        });
+        let buf = draw(&mut app, 118, 24);
+        let grid = app.page().edit_rect;
+        for (symbol, rgb) in colors {
+            assert!(
+                (grid.top()..grid.bottom()).any(|y| {
+                    (grid.left()..grid.right()).any(|x| {
+                        let cell = &buf[(x, y)];
+                        cell.symbol() == symbol && cell.fg == Color::from_u32(rgb)
+                    })
+                }),
+                "{symbol} in {source}"
+            );
+        }
+        keys(&mut app, "q");
+        wait(&mut app, |a, _| !a.editing());
+        keys(&mut app, "j");
+    }
+}
+
+#[test]
 fn live_block_and_conflict_keep_the_agent_and_the_user_text() {
     let (dir, mut a) = setup("# Header\n\nOriginal\n\nTail");
     let path = a.doc().path.clone();

@@ -17,14 +17,12 @@ vim.o.ignorecase = true
 vim.o.smartcase = true
 -- The initial buffer can still be re-read by startup after UI attach.
 vim.cmd('enew!')
-vim.cmd('syntax enable')
+local initial_lines, initial_epoch, theme = ...
 local b = vim.api.nvim_get_current_buf()
 vim.bo[b].buftype = "acwrite"
 vim.bo[b].bufhidden = "wipe"
 vim.api.nvim_buf_set_name(b,"ptv://block.md")
-vim.bo[b].filetype = "markdown"
-vim.api.nvim_set_hl(0,'Normal',{fg='#cddae4',bg='NONE'})
-vim.api.nvim_set_hl(0,'Visual',{bg='#375878'})
+vim.cmd(theme)
 -- A paste or a fast key repeat can cross the editor boundary before the
 -- parent consumes the previous RPC. Never submit that buffer a second time.
 local closed = false
@@ -108,4 +106,4 @@ function _G.ptv_open(lines, epoch)
   vim.cmd('redraw')
   vim.rpcnotify(1, 'ptv.ready', epoch)
 end
-ptv_open(...)
+ptv_open(initial_lines, initial_epoch)

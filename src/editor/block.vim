@@ -5,11 +5,8 @@ set mouse= ignorecase smartcase ttimeout ttimeoutlen=15 timeoutlen=260
 set encoding=utf-8 background=dark termguicolors
 set t_RV= t_u7= t_RB= t_RF= t_RC=
 let &fillchars="eob: "
-syntax enable
 execute "silent file " . fnameescape($PTV_BLOCK_DIR . "/block.md")
-setlocal buftype=acwrite bufhidden=wipe filetype=markdown
-highlight Normal guifg=#cddae4 guibg=NONE
-highlight Visual guibg=#375878
+setlocal buftype=acwrite bufhidden=wipe
 let s:dir = $PTV_BLOCK_DIR
 let s:epoch = 0
 let s:closed = 1

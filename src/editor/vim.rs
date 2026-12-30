@@ -61,7 +61,10 @@ impl Vim {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()?;
         let script = dir.path().join("block.vim");
-        std::fs::write(&script, include_str!("block.vim"))?;
+        std::fs::write(
+            &script,
+            concat!(include_str!("block.vim"), "\n", include_str!("tide.vim")),
+        )?;
         for name in ["events", "reply"] {
             fs::mkfifoat(CWD, dir.path().join(name), Mode::RUSR | Mode::WUSR)?;
         }

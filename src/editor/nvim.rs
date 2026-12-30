@@ -178,18 +178,14 @@ impl Nvim {
             .split('\n')
             .map(|s| s.trim_end_matches('\r').into())
             .collect();
-        self.send(
-            "nvim_exec_lua",
-            vec![
-                if self.epoch == 1 {
-                    include_str!("../block.lua")
-                } else {
-                    "ptv_open(...)"
-                }
-                .into(),
-                V::Array(vec![V::Array(lines), self.epoch.into()]),
-            ],
-        )?;
+        let mut args = vec![V::Array(lines), self.epoch.into()];
+        let script = if self.epoch == 1 {
+            args.push(include_str!("tide.vim").into());
+            include_str!("../block.lua")
+        } else {
+            "ptv_open(...)"
+        };
+        self.send("nvim_exec_lua", vec![script.into(), V::Array(args)])?;
         self.mode.clear();
         self.ready = false;
         self.prepared = Some(change);
