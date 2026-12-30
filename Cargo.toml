@@ -6,7 +6,7 @@ rust-version = "1.89"
 license = "AGPL-3.0-only"
 
 [dependencies]
-pt-render = { git = "https://github.com/lizuojun04/pt-render.git", rev = "f7e6b3add24c4314001ebe7b20304211026be4e3" }
+pt-render = { git = "https://github.com/lizuojun04/pt-render.git", rev = "a93cd484d57e9b27720f45eca9d29fe5e92179e6" }
 lru = "0.12.5"
 ratatui = "0.29"
 crossterm = "0.28"

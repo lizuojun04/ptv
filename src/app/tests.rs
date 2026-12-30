@@ -56,6 +56,30 @@ fn wait(a: &mut App, test: impl Fn(&App, &str) -> bool) {
         sleep(Duration::from_millis(14))
     }
 }
+
+#[test]
+fn quoted_chinese_list_items_keep_bold_across_reflow() {
+    use ratatui::style::Modifier;
+    let input = "* **一句话理解**：**“实习生快速打草稿，大教授一次性批改”——无损推理。**\n\
+                 * **一句话理解**：**“教练坐副驾”**——机器人模仿学习。";
+    let (_dir, mut app) = setup(input);
+    for width in [118, 34, 80] {
+        let buf = draw(&mut app, width, 20);
+        let cells = &buf.content[width as usize..19 * width as usize];
+        assert!(!cells.iter().any(|c| c.symbol() == "*"));
+        let bold: String = cells
+            .iter()
+            .filter(|c| c.modifier.contains(Modifier::BOLD) && c.symbol() != " ")
+            .map(|c| c.symbol())
+            .collect();
+        assert_eq!(
+            bold,
+            "一句话理解“实习生快速打草稿，大教授一次性批改”——无损推理。一句话理解“教练坐副驾”"
+        );
+    }
+    assert_eq!(&*app.doc().text, input);
+}
+
 #[test]
 fn scroll_selection_tabs_focus_and_window_picker() {
     let (t, mut a) = setup(
