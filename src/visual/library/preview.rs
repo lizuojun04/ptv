@@ -3,8 +3,21 @@ mod copy;
 mod document;
 use crossterm::event::KeyCode::{Char, Down, Esc, Left, Right, Up};
 use crossterm::event::KeyEvent;
-use pt_render::Embed;
 use pt_render::preview::Action;
+use pt_render::{Embed, Presentation};
+
+fn content_area(frame: Rect, graphic: bool) -> Rect {
+    if graphic {
+        Rect {
+            height: frame.height.saturating_sub(1),
+            ..frame
+        }
+    } else {
+        // The bottom margin is occupied by the status line.
+        frame.inner(Margin::new(2, 1))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Key {
     Media(MediaKey),
@@ -24,32 +37,45 @@ impl Key {
         keys: &mut Vec<Self>,
         mut visit: impl FnMut(usize, std::ops::Range<usize>),
     ) {
-        let mut targets = Vec::new();
-        for item in doc.embeds() {
-            let range = item.lines.start..item.lines.end.max(item.lines.start + 1);
-            targets.push((range, Self::Embedded(item.clone(), dir.into())));
-        }
-        if !doc.media().is_empty() {
-            let layout = LayoutKey::new(doc.source(), dir, doc.width());
-            for (index, d) in doc.media().iter().enumerate() {
-                if let Some(range) = d.lines_in_row() {
-                    targets.push((
-                        range,
-                        Self::Media(MediaKey {
-                            layout: layout.clone(),
-                            index,
-                            kind: d.kind(),
-                            src: d.source().into(),
-                        }),
-                    ));
-                }
-            }
-        }
-        targets.sort_by_key(|(range, _)| range.start);
-        for (range, key) in targets {
+        let mut push = |(range, key)| {
             visit(keys.len(), range);
             keys.push(key);
+        };
+        let mut fences = doc
+            .embeds()
+            .iter()
+            .filter(|item| item.presentation() != Presentation::Html)
+            .map(|item| {
+                let range = item.lines.start..item.lines.end.max(item.lines.start + 1);
+                (range, Self::Embedded(item.clone(), dir.into()))
+            })
+            .peekable();
+        let mut layout = None;
+        // Keep media in source order. A tall image can start above a shorter
+        // formula to its left in the same table row.
+        for (index, d) in doc.media().iter().enumerate() {
+            if d.kind() == Kind::Inline {
+                continue;
+            }
+            let Some(range) = d.lines_in_row() else {
+                continue;
+            };
+            while let Some(fence) = fences.next_if(|(lines, _)| lines.start <= range.start) {
+                push(fence);
+            }
+            let layout =
+                layout.get_or_insert_with(|| LayoutKey::new(doc.source(), dir, doc.width()));
+            push((
+                range,
+                Self::Media(MediaKey {
+                    layout: layout.clone(),
+                    index,
+                    kind: d.kind(),
+                    src: d.source().into(),
+                }),
+            ));
         }
+        fences.for_each(push);
     }
     fn picture(&self) -> bool {
         matches!(self, Self::Media(key) if key.kind == Kind::Picture)
@@ -277,10 +303,8 @@ impl Preview {
             return;
         }
         let rect = f.area();
-        let body = Rect {
-            height: rect.height.saturating_sub(1),
-            ..rect
-        };
+        let graphic = !self.show_source && key.kind != Kind::Table;
+        let body = content_area(rect, graphic);
         let source;
         let mut size = String::new();
         let lines = if self.show_source {
@@ -298,17 +322,23 @@ impl Preview {
             let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
             self.x = self.x.min(width.saturating_sub(body.width));
             self.y = self.y.min((lines.len() as u16).saturating_sub(body.height));
-            let pad = body.height.saturating_sub(lines.len() as u16) / 2;
-            let xpad = body.width.saturating_sub(width) / 2;
+            let area = if graphic {
+                body.inner(Margin::new(
+                    body.width.saturating_sub(width) / 2,
+                    body.height.saturating_sub(lines.len() as u16) / 2,
+                ))
+            } else {
+                body
+            };
             for (j, line) in lines
                 .iter()
                 .skip(self.y as usize)
-                .take(body.height as usize)
+                .take(area.height as usize)
                 .enumerate()
             {
                 f.render_widget(
                     ratatui::widgets::Paragraph::new(line.clone()).scroll((0, self.x)),
-                    Rect::new(xpad, pad + j as u16, body.width - xpad, 1),
+                    Rect::new(area.x, area.y + j as u16, area.width, 1),
                 );
             }
         } else if let Some(v) = &mut self.viewer {
@@ -368,6 +398,6 @@ impl Preview {
         } else {
             line.push_span(self.notice.clone().fg(palette::MINT))
         }
-        f.render_widget(line, Rect::new(0, body.height, rect.width, 1));
+        f.render_widget(line, Rect::new(rect.x, rect.bottom() - 1, rect.width, 1));
     }
 }

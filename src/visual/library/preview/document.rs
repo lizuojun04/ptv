@@ -77,10 +77,8 @@ impl Pane {
         lib: &mut Library,
         images: &mut Vec<Placement>,
     ) {
-        let body = Rect {
-            height: f.area().height.saturating_sub(1),
-            ..f.area()
-        };
+        let graphic = !source && matches!(item.format(), Some(Format::Mermaid | Format::Svg));
+        let body = content_area(f.area(), graphic);
         self.page = body.height as usize;
         if body.is_empty() {
             return;
@@ -116,7 +114,7 @@ impl Pane {
             .take(self.page)
             .enumerate()
         {
-            f.render_widget(line, Rect::new(0, i as u16, body.width, 1));
+            f.render_widget(line, Rect::new(body.x, body.y + i as u16, body.width, 1));
         }
         for d in doc.visible(rows) {
             d.paint(f, body, -(self.top as isize), images)
