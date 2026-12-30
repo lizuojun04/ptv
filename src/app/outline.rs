@@ -6,6 +6,8 @@ use ratatui::prelude::*;
 struct Row {
     heading: usize,
     parent: Option<usize>,
+    level: u16,
+    branch: bool,
     more: bool,
 }
 
@@ -52,44 +54,79 @@ impl Outline {
                 self.rows[pos].more = true;
             }
             let parent = stack.last().copied();
-            stack.push(self.rows.len());
             self.rows.push(Row {
                 heading: i,
                 parent,
+                level: stack.len() as u16,
+                branch: doc
+                    .heads
+                    .get(i + 1)
+                    .is_some_and(|next| next.depth > h.depth),
                 more: false,
             });
+            stack.push(self.rows.len() - 1);
         }
     }
 
-    fn guides(&self, mut pos: usize) -> String {
-        let mut parts = Vec::with_capacity(6);
-        let mut node = true;
-        while let Some(parent) = self.rows[pos].parent {
-            parts.push(match (node, self.rows[pos].more) {
-                (true, true) => "├ ",
-                (true, false) => "└ ",
-                (false, true) => "│ ",
-                (false, false) => "  ",
-            });
-            node = false;
-            pos = parent;
+    fn reading_row(&mut self, doc: &Doc, block: usize) -> usize {
+        self.populate(doc);
+        self.rows
+            .partition_point(|r| doc.heads[r.heading].block <= block)
+            .saturating_sub(1)
+    }
+
+    fn draw_prefix(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        row: &Row,
+        color: Color,
+        cursor: bool,
+    ) -> u16 {
+        // Drop outer guides first so a narrow split still has room for the title.
+        let level = row.level.min(area.width.saturating_sub(6) / 2);
+        let x = area.x + level * 2;
+        let y = area.y;
+        if cursor {
+            buf.set_style(area, Style::new().bg(SELECT_BG).bold());
+            if level > 0 {
+                buf[(area.x, y)].set_bg(TABLE_RULE);
+            }
         }
-        parts.into_iter().rev().collect()
+        let ancestors = std::iter::successors(row.parent, |&i| self.rows[i].parent);
+        for (col, parent) in (1..level).rev().zip(ancestors) {
+            if self.rows[parent].more {
+                buf[(area.x + col * 2, y)].set_symbol("│").set_fg(OVERLAY1);
+            }
+        }
+        let marker = if row.branch {
+            if self.folded.contains(&row.heading) {
+                ""
+            } else {
+                ""
+            }
+        } else if row.parent.is_none() {
+            " "
+        } else if row.more {
+            "├"
+        } else {
+            "└"
+        };
+        buf[(x, y)].set_symbol(marker).set_fg(OVERLAY1);
+        if area.width < 6 {
+            return x + 2;
+        }
+        buf[(x + 2, y)].set_symbol("󰬶").set_fg(color);
+        x + 4
     }
 }
+
 impl App {
     pub(super) fn track_heading(&mut self) {
-        if !self.outline.visible {
-            return;
+        if self.outline.visible {
+            let doc = &self.docs[&self.id()];
+            self.outline.idx = self.outline.reading_row(doc, self.page().current());
         }
-        let doc = &self.docs[&self.id()];
-        let block = self.page().current();
-        self.outline.populate(doc);
-        self.outline.idx = self
-            .outline
-            .rows
-            .partition_point(|r| doc.heads[r.heading].block <= block)
-            .saturating_sub(1);
     }
 
     pub(super) fn outline_key(&mut self, key: KeyCode, n: isize) {
@@ -105,16 +142,12 @@ impl App {
         };
         let i = row.heading;
         let head = &doc.heads[i];
-        let branch = doc
-            .heads
-            .get(i + 1)
-            .is_some_and(|next| next.depth > head.depth);
         match key {
             Char('j') | Down => out.idx = (out.idx + n as usize).min(out.rows.len() - 1),
             Char('k') | Up => out.idx = out.idx.saturating_sub(n as usize),
             Char('G') => out.idx = out.rows.len() - 1,
             Char('h') | Left => {
-                if branch && out.folded.insert(i) {
+                if row.branch && out.folded.insert(i) {
                     out.rows.clear();
                 } else if let Some(parent) = row.parent {
                     out.idx = parent;
@@ -123,7 +156,7 @@ impl App {
             Char('l') | Right => {
                 if out.folded.remove(&i) {
                     out.rows.clear();
-                } else if branch {
+                } else if row.branch {
                     out.idx += 1;
                 }
             }
@@ -139,12 +172,14 @@ impl App {
     }
 
     pub(super) fn draw_outline(&mut self, f: &mut Frame) {
-        if self.focus != Focus::Outline {
-            self.track_heading();
-        }
         let doc = &self.docs[&self.id()];
+        let block = self.page().current();
+        let focused = self.focus == Focus::Outline;
         let out = &mut self.outline;
-        out.populate(doc);
+        let reading = out.reading_row(doc, block);
+        if !focused {
+            out.idx = reading;
+        }
         let r = self.right;
         if out.rows.is_empty() {
             f.render_widget("  No headings".dark_gray(), r);
@@ -157,29 +192,25 @@ impl App {
             .min(out.rows.len().saturating_sub(h));
         for (pos, row) in out.rows.iter().enumerate().skip(start).take(h) {
             let heading = &doc.heads[row.heading];
-            let selected = pos == out.idx;
-            let symbol = if out.folded.contains(&row.heading) {
-                "⏵ "
-            } else {
-                "󰬶 "
-            };
-            let color = [H1, H2, H3, H4, H5, H6][heading.depth - 1];
-            let mut line = Line::from(vec![
-                out.guides(pos).fg(OVERLAY1),
-                symbol.fg(color),
-                heading
-                    .title
-                    .as_str()
-                    .fg(if selected { MINT } else { SUBTEXT1 }),
-            ]);
             let area = Rect::new(r.x, r.y + (pos - start) as u16, r.width, 1);
-            if selected {
-                line = line.bold();
-                if self.focus == Focus::Outline {
-                    f.buffer_mut().set_style(area, Style::new().bg(SELECT_BG))
-                }
+            let buf = f.buffer_mut();
+            let color = [H1, H2, H3, H4, H5, H6][heading.depth - 1];
+            let x = out.draw_prefix(buf, area, row, color, focused && pos == out.idx);
+            let mut style = if pos == reading {
+                Style::new().fg(MINT).bg(SELECT_BG)
+            } else {
+                Style::new().fg(SUBTEXT1)
+            };
+            if !focused && pos == reading {
+                style = style.bold();
             }
-            f.render_widget(line, area)
+            buf.set_stringn(
+                x,
+                area.y,
+                &heading.title,
+                (area.right() - x) as usize,
+                style,
+            );
         }
     }
 }

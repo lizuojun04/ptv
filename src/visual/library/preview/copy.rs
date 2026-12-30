@@ -1,6 +1,6 @@
 use super::*;
 use crate::clipboard::{Copy, filename};
-use pt_markdown::clipboard::{CopyAction, Payload};
+use pt_render::clipboard::{CopyAction, Payload};
 use std::{
     env,
     io::{self, Error},
@@ -27,7 +27,31 @@ impl Preview {
         if self.copying.is_some() {
             return;
         }
-        let key = &self.keys[self.index];
+        let key = match &self.keys[self.index] {
+            Key::Embedded(item, _) => {
+                let cell = if action == 'y' && !self.show_source {
+                    self.pane.cell()
+                } else {
+                    None
+                };
+                if let Some(Err(reason)) = cell {
+                    self.notice = reason.into();
+                    return;
+                }
+                let source = item.shared_source();
+                let (tx, rx) = mpsc::channel();
+                self.copying = Some(rx);
+                std::thread::spawn(move || {
+                    let (text, msg) = match cell.and_then(Result::ok) {
+                        Some(value) => (value, "Copied cell"),
+                        None => (source.to_string(), "Copied source"),
+                    };
+                    let _ = tx.send(Copy::Text(text).send().map(|()| msg));
+                });
+                return;
+            }
+            Key::Media(key) => key,
+        };
         let dir = key.layout.dir.to_path_buf();
         let Some(block) = &self.active else { return };
         let view = block.borrow();

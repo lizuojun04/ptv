@@ -26,6 +26,17 @@ impl Page {
         self.pos.row = self.rows(doc, self.pos.block, lib) - 1;
         self.scroll_rows(1 - self.rect.height as isize, doc, lib);
     }
+    pub fn select_middle(&mut self) {
+        // Use the last painted rows, including wrapping and media, without a second layout.
+        let middle = (self.visible_height / 2) as isize;
+        let end = self.visible.partition_point(|&(_, y)| y <= middle);
+        let block = self.visible[..end]
+            .last()
+            .map_or(self.pos.block, |&(i, _)| i);
+        self.select = Some(block);
+        self.follow_selection = false;
+    }
+
     pub fn select_block(&mut self, i: usize, doc: &Doc, lib: &mut Library) {
         if self.select.is_none() {
             // Switching out of READ must not rewind a partially visible block.
@@ -99,6 +110,10 @@ impl Page {
             return;
         }
         let len = self.block(doc, i, lib).height();
+        let middle = (height / 2) as isize;
+        if !self.follow_selection && y <= middle && y + len as isize > middle {
+            return;
+        }
         if i == self.pos.block && self.pos.row > 0 && len > height {
             return;
         }

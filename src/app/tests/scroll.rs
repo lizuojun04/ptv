@@ -18,7 +18,9 @@ fn block_and_visual_scroll_only_past_the_inner_edges() {
     for enter in ["i", "v", "iv"] {
         let (_dir, mut a) = setup(&"row\n\n".repeat(60));
         keys(&mut a, enter);
-        keys(&mut a, "8j");
+        let start = if enter == "v" { 0 } else { 5 };
+        assert_eq!(a.page().current(), start);
+        keys(&mut a, &format!("{}j", 8 - start));
         assert_eq!((cursor_y(&a), top(&a)), (16, 0));
         key(&mut a, Down, Mods::NONE);
         assert_eq!((cursor_y(&a), top(&a)), (17, 1));
@@ -28,7 +30,7 @@ fn block_and_visual_scroll_only_past_the_inner_edges() {
         assert_eq!((cursor_y(&a), top(&a)), (5, 3));
         key(&mut a, Up, Mods::NONE);
         assert_eq!((cursor_y(&a), top(&a)), (4, 2));
-        assert_eq!(a.page().visual_anchor, (enter != "i").then_some(0));
+        assert_eq!(a.page().visual_anchor, (enter != "i").then_some(start));
     }
 }
 
@@ -134,4 +136,40 @@ fn paging_in_a_tall_final_block_stops_at_the_last_full_view() {
     assert_eq!(cursor_y(&a), -8);
     keys(&mut a, "b");
     assert_eq!(cursor_y(&a), 0);
+}
+
+#[test]
+fn read_i_uses_rendered_rows_after_scrolling_and_does_not_reposition_the_page() {
+    let text = format!(
+        "{}{}\n{}",
+        "intro\n\n".repeat(16),
+        "long  \n".repeat(30),
+        "end\n\n".repeat(20)
+    );
+    let (_dir, mut a) = setup(&text);
+    keys(&mut a, "24j");
+    let rows = a.page().visible.clone();
+    keys(&mut a, "i");
+    assert_eq!((a.page().current(), cursor_y(&a)), (16, 8));
+    assert_eq!(rows, a.page().visible);
+    keys(&mut a, "qj");
+    let rows = a.page().visible.clone();
+    keys(&mut a, "i");
+    assert_eq!((a.page().current(), cursor_y(&a)), (16, 7));
+    assert_eq!(rows, a.page().visible);
+    keys(&mut a, "q12ji");
+    assert_eq!((a.page().current(), cursor_y(&a)), (16, -5));
+    keys(&mut a, "j");
+    assert_eq!((a.page().current(), cursor_y(&a)), (17, 17));
+}
+
+#[test]
+fn read_i_uses_the_middle_of_short_content_and_prefers_the_block_above_a_gap() {
+    let (_dir, mut a) = setup("A\n\nB\n\nC\n\nD");
+    keys(&mut a, "i");
+    assert_eq!(a.page().select, Some(1));
+    keys(&mut a, "q2ji");
+    assert_eq!(a.page().select, Some(2));
+    keys(&mut a, "q3ji");
+    assert_eq!(a.page().select, Some(3));
 }

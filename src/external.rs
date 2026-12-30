@@ -2,7 +2,7 @@ use std::{
     env,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, ExitStatus},
 };
 
 #[derive(Clone, Copy)]
@@ -13,22 +13,49 @@ pub enum Action {
     Text,
 }
 pub mod picker;
+mod warm;
+pub use warm::Warm;
 
-pub fn run(
+fn edit(command: &str, args: &[String], file: &Path) -> io::Result<ExitStatus> {
+    let mut editor = Command::new(command);
+    if Path::new(command)
+        .file_name()
+        .is_some_and(|name| name == "nvim")
+        && !args
+            .iter()
+            .any(|arg| arg.starts_with("--remote") || arg == "--server")
+    {
+        // Once the last UI has committed to a normal exit, let the server
+        // finish LSP and plugin shutdown without holding the terminal.
+        editor.args([
+            "--cmd",
+            concat!(
+                "autocmd VimLeavePre * if exists(':detach') == 2 && !v:dying ",
+                "&& v:exiting == 0 && len(nvim_list_uis()) == 1 | detach | endif"
+            ),
+        ]);
+    }
+    editor.args(args).arg(file).status()
+}
+
+pub fn run<'a>(
     action: Action,
+    warm: &mut Option<Warm>,
     root: &Path,
     file: &Path,
-    buffers: &[PathBuf],
+    buffers: impl Iterator<Item = &'a Path>,
 ) -> io::Result<Option<(PathBuf, usize)>> {
     if matches!(action, Action::Editor) {
-        let status = if let Some(editor) = env::var_os("EDITOR").filter(|s| !s.is_empty()) {
+        let status = if let Some(status) = warm.take().and_then(|server| server.attach(file)) {
+            status?
+        } else if let Some(editor) = env::var_os("EDITOR").filter(|s| !s.is_empty()) {
             let parts = shell_words::split(&editor.to_string_lossy()).map_err(io::Error::other)?;
             let (command, args) = parts
                 .split_first()
                 .ok_or_else(|| io::Error::other("Empty EDITOR"))?;
-            Command::new(command).args(args).arg(file).status()?
+            edit(command, args, file)?
         } else {
-            match Command::new("nvim").arg(file).status() {
+            match edit("nvim", &[], file) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     Command::new("vim").arg(file).status()?
                 }

@@ -50,7 +50,7 @@ pub(super) fn time(ms: u64) -> String {
 
 use super::library::Media;
 use crossterm::event::KeyCode;
-use pt_markdown::{CellSize, Motion, preview::Viewer};
+use pt_render::{CellSize, Motion, preview::Viewer};
 use std::{
     io::{self, Read},
     path::Path,

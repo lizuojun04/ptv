@@ -5,7 +5,7 @@ use crate::{
     visual::{Block, Key, Library, Preview, View},
 };
 use lru::LruCache;
-use pt_markdown::{Renderer, Status};
+use pt_render::{Renderer, Status};
 use ratatui::prelude::*;
 use std::{borrow::Cow, cell::Ref};
 use std::{
@@ -19,7 +19,11 @@ mod selection;
 pub use edit::EditSpan;
 
 fn source<'a>(doc: &Doc, raw: &'a str) -> Cow<'a, str> {
-    if !doc.refs.is_empty() && raw.contains('[') {
+    if !doc.refs.is_empty()
+        && raw.contains('[')
+        && !raw.trim_start().starts_with(['~', '`'])
+        && !pt_render::markdown::html_document(raw)
+    {
         format!("{raw}\n{}", doc.refs).into()
     } else {
         raw.into()
@@ -92,11 +96,12 @@ pub struct Page {
     follow_selection: bool,
     history: HashMap<usize, Anchor>,
     cache: LruCache<usize, Block>,
-    pin: Option<(Anchor, pt_markdown::Anchor, usize)>,
+    pin: Option<(Anchor, pt_render::Anchor, usize)>,
     width: usize,
     pub rect: Rect,
     pub edit_rect: Rect,
     pub visible: Vec<(usize, isize)>,
+    visible_height: u16,
     pub media_error: Option<&'static str>,
 }
 impl Page {
@@ -114,6 +119,7 @@ impl Page {
             rect: Rect::default(),
             edit_rect: Rect::default(),
             visible: vec![],
+            visible_height: 0,
             media_error: None,
         }
     }
@@ -267,32 +273,18 @@ impl Page {
     }
     pub fn media(&self, doc: &Doc, renderer: &Renderer) -> Option<Preview> {
         if !doc.md && !doc.media {
-            return None;
+            let format = pt_render::Format::from_path(&doc.path)?;
+            let item = pt_render::Embed::standalone(format, doc.text.clone());
+            return Some(Preview::new(vec![Key::Embedded(item, doc.dir().into())], 0));
         }
         let mut keys = vec![];
         let mut closest = ((usize::MAX, usize::MAX), 0);
         for &i in doc.media_candidates() {
             let raw = doc.raw(i);
-            let uncached;
-            let cached;
-            let layout = if let Some(r) = self.cache.peek(&i) {
-                cached = r.borrow();
-                cached.document.as_ref()?
-            } else {
-                if !renderer.plugins().may_have_visual(raw) {
-                    continue;
-                }
-                uncached = renderer.render(
-                    source(doc, raw),
-                    self.width as u16,
-                    doc.dir().to_string_lossy(),
-                );
-                &uncached
-            };
-            Key::collect(layout, doc.dir(), &mut keys, |index, range| {
+            let mut visit = |index, range: std::ops::Range<usize>| {
                 let dist = (
                     i.abs_diff(self.current()),
-                    if i == self.current() {
+                    if i == self.pos.block {
                         self.pos
                             .row
                             .clamp(range.start, range.end - 1)
@@ -304,7 +296,26 @@ impl Page {
                 if dist < closest.0 || dist == closest.0 && i < self.current() {
                     closest = (dist, index)
                 }
-            });
+            };
+            if let Some(r) = self.cache.peek(&i) {
+                if let Some(layout) = r.borrow().document.as_ref() {
+                    Key::collect(layout, doc.dir(), &mut keys, visit);
+                }
+            } else if !renderer.plugins().may_have_visual(raw) {
+                if let Some(item) =
+                    pt_render::Embed::fence(doc.text.clone(), doc.blocks[i].bytes.clone())
+                {
+                    visit(keys.len(), 0..1);
+                    keys.push(Key::Embedded(item, doc.dir().into()));
+                }
+            } else {
+                let layout = renderer.render(
+                    source(doc, raw),
+                    self.width as u16,
+                    doc.dir().to_string_lossy(),
+                );
+                Key::collect(&layout, doc.dir(), &mut keys, visit);
+            }
         }
         (!keys.is_empty()).then(|| Preview::new(keys, closest.1))
     }
@@ -505,6 +516,7 @@ impl Page {
             y += h as isize;
             i += 1;
         }
+        self.visible_height = y.clamp(0, measured.height as isize) as u16;
         self.media_error = error;
         self.remember_position();
         // Only visible blocks pin textures. Library retains recently used ones

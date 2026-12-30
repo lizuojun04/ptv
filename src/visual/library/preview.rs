@@ -1,9 +1,17 @@
 use super::*;
 mod copy;
-use crossterm::event::KeyCode::{self, Char, Down, Esc, Left, Right, Up};
-use pt_markdown::preview::Action;
+mod document;
+use crossterm::event::KeyCode::{Char, Down, Esc, Left, Right, Up};
+use crossterm::event::KeyEvent;
+use pt_render::Embed;
+use pt_render::preview::Action;
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Key {
+pub(crate) enum Key {
+    Media(MediaKey),
+    Embedded(Embed, Rc<Path>),
+}
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct MediaKey {
     layout: LayoutKey,
     index: usize,
     kind: Kind,
@@ -16,22 +24,35 @@ impl Key {
         keys: &mut Vec<Self>,
         mut visit: impl FnMut(usize, std::ops::Range<usize>),
     ) {
-        if doc.media().is_empty() {
-            return;
+        let mut targets = Vec::new();
+        for item in doc.embeds() {
+            let range = item.lines.start..item.lines.end.max(item.lines.start + 1);
+            targets.push((range, Self::Embedded(item.clone(), dir.into())));
         }
-        let layout = LayoutKey::new(doc.source(), dir, doc.width());
-        for (index, d) in doc.media().iter().enumerate() {
-            let Some(range) = d.lines_in_row() else {
-                continue;
-            };
+        if !doc.media().is_empty() {
+            let layout = LayoutKey::new(doc.source(), dir, doc.width());
+            for (index, d) in doc.media().iter().enumerate() {
+                if let Some(range) = d.lines_in_row() {
+                    targets.push((
+                        range,
+                        Self::Media(MediaKey {
+                            layout: layout.clone(),
+                            index,
+                            kind: d.kind(),
+                            src: d.source().into(),
+                        }),
+                    ));
+                }
+            }
+        }
+        targets.sort_by_key(|(range, _)| range.start);
+        for (range, key) in targets {
             visit(keys.len(), range);
-            keys.push(Self {
-                layout: layout.clone(),
-                index,
-                kind: d.kind(),
-                src: d.source().into(),
-            });
+            keys.push(key);
         }
+    }
+    fn picture(&self) -> bool {
+        matches!(self, Self::Media(key) if key.kind == Kind::Picture)
     }
 }
 struct Asset {
@@ -40,7 +61,7 @@ struct Asset {
     table: Option<rich::Lines>,
 }
 impl Library {
-    fn preview(&mut self, key: &Key, block: &Block) -> Option<Asset> {
+    fn preview(&mut self, key: &MediaKey, block: &Block) -> Option<Asset> {
         let view = block.borrow();
         let doc = view.document.as_ref().unwrap();
         let diagram = doc.media().get(key.index)?;
@@ -69,6 +90,7 @@ impl Library {
 pub struct Preview {
     keys: Vec<Key>,
     index: usize,
+    pane: document::Pane,
     viewer: Option<Viewer>,
     player: Option<player::Player>,
     x: u16,
@@ -86,6 +108,7 @@ impl Preview {
         Self {
             keys,
             index,
+            pane: Default::default(),
             viewer: None,
             player: None,
             x: 0,
@@ -100,7 +123,9 @@ impl Preview {
         }
     }
     pub fn path(&self) -> Option<PathBuf> {
-        let key = &self.keys[self.index];
+        let Key::Media(key) = &self.keys[self.index] else {
+            return None;
+        };
         (key.kind == Kind::Picture)
             .then(|| local(&key.layout.dir, &key.src))
             .flatten()
@@ -116,7 +141,14 @@ impl Preview {
             *self = next
         }
     }
+    pub fn assets(&self) -> Vec<PathBuf> {
+        self.path().into_iter().chain(self.pane.assets()).collect()
+    }
     pub fn refresh(&mut self, path: &Path) -> bool {
+        if self.pane.assets().iter().any(|p| p == path) {
+            self.pane.block = None;
+            return true;
+        }
         if self.path().as_deref() != Some(path) {
             return false;
         }
@@ -131,21 +163,26 @@ impl Preview {
         let copied = self.poll_copy();
         self.player.as_mut().is_some_and(|p| p.tick()) || copied
     }
-    pub fn key(&mut self, key: KeyCode) -> bool {
+    pub fn key(&mut self, event: KeyEvent) -> bool {
+        let key = event.code;
         self.notice.clear();
         let entry = &self.keys[self.index];
         match key {
-            Char('s') if entry.kind != Kind::Picture => {
+            Char('s') if !entry.picture() => {
                 self.show_source = !self.show_source;
                 (self.x, self.y) = (0, 0)
             }
             Char(action @ ('c' | 'y' | 'Y')) => self.copy(action),
-            Esc | Char('m' | 'q') => return false,
+            Char('m') => return false,
             Char('p' | 'n') => {
                 let n = self.keys.len();
                 self.index = (self.index + if key == Char('p') { n - 1 } else { 1 }) % n;
                 *self = Self::new(std::mem::take(&mut self.keys), self.index);
             }
+            _ if matches!(entry, Key::Embedded(..)) => {
+                return self.pane.key(event, self.show_source);
+            }
+            Esc | Char('q') => return false,
             _ if self.player.is_some() => self.player.as_mut().unwrap().key(key),
             _ if self.viewer.is_some() && !self.show_source => {
                 let action = match key {
@@ -173,14 +210,31 @@ impl Preview {
         let key = &self.keys[self.index];
         let n = self.keys.len();
         let page = format!(" · {}/{}", self.index + 1, n);
+        let key = match key {
+            Key::Embedded(item, dir) => {
+                self.pane
+                    .draw(item, dir, self.show_source, f, library, images);
+                let rect = f.area();
+                let info =
+                    self.pane
+                        .status(item, self.show_source, &page, &self.notice, rect.width);
+                f.render_widget(
+                    info,
+                    Rect::new(0, rect.height.saturating_sub(1), rect.width, 1),
+                );
+                return;
+            }
+            Key::Media(key) => key,
+        };
         let active = self
             .active
             .get_or_insert_with(|| library.layout(key.layout.clone()));
         if self.asset.is_none()
             && let Some(item) = library.preview(key, active)
         {
-            if item.diagram.status() == Status::Ready
-                && let (Some(file), Some(kind)) = (&item.file, pt_markdown::motion(&key.src))
+            if key.kind == Kind::Picture
+                && item.diagram.status() == Status::Ready
+                && let (Some(file), Some(kind)) = (&item.file, pt_render::motion(&key.src))
             {
                 match player::Player::new(
                     file.clone(),
@@ -200,7 +254,9 @@ impl Preview {
             self.prefetched = true;
             for offset in 1..n.min(3) {
                 let i = (self.index + if offset == 1 { 1 } else { n - 1 }) % n;
-                let next = &self.keys[i];
+                let Key::Media(next) = &self.keys[i] else {
+                    continue;
+                };
                 let block = library.layout(next.layout.clone());
                 let view = block.borrow();
                 let d = &view.document.as_ref().unwrap().media()[next.index];
@@ -273,6 +329,7 @@ impl Preview {
         }
         let name = match key.kind {
             Kind::Picture => "Image",
+            Kind::Svg => "SVG",
             Kind::Mermaid => "Mermaid",
             Kind::Table => "Table",
             Kind::Display | Kind::Inline => "Formula",

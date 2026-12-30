@@ -6,7 +6,7 @@ rust-version = "1.89"
 license = "AGPL-3.0-only"
 
 [dependencies]
-pt-markdown = { git = "https://github.com/lizuojun04/pt-markdown.git", rev = "7fc21026ed2b83bcbd98062f31cd8abc0d21517b" }
+pt-render = { git = "https://github.com/lizuojun04/pt-render.git", rev = "f151dbd5e72adeb99df94a4b40322011786a11c1" }
 lru = "0.12.5"
 ratatui = "0.29"
 crossterm = "0.28"
@@ -14,7 +14,6 @@ rustix = { version = "1.1", features = ["event", "fs", "pty", "termios", "proces
 unicode-width = "=0.2.0"
 unicode-segmentation = "1"
 serde_json = "1"
-pulldown-cmark = { version = "0.13", default-features = false }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png","jpeg","gif","webp","bmp","ico"] }
 rmpv = "1.3"

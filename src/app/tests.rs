@@ -1,3 +1,4 @@
+mod embeds;
 mod insert;
 mod scroll;
 mod shortcuts;
@@ -14,7 +15,7 @@ fn setup(text: &str) -> (tempfile::TempDir, App) {
         dir.path().into(),
         vec![p],
         Mode::Blocks,
-        pt_markdown::Plugins::theme("tide"),
+        pt_render::Plugins::theme("tide"),
     )
     .unwrap();
     screen(&mut app);
@@ -73,7 +74,7 @@ fn scroll_selection_tabs_focus_and_window_picker() {
     assert_eq!(a.page().pos.block, 11);
     keys(&mut a, "b");
     assert_eq!(a.page().pos.block, 0);
-    keys(&mut a, "ij");
+    keys(&mut a, "iggj");
     assert_eq!(a.page().select, Some(1));
     keys(&mut a, "k");
     assert_eq!(a.page().select, Some(0));
@@ -211,7 +212,7 @@ fn colors_and_wrapped_blocks_follow_tide() {
 fn live_block_and_conflict_keep_the_agent_and_the_user_text() {
     let (dir, mut a) = setup("# Header\n\nOriginal\n\nTail");
     let path = a.doc().path.clone();
-    keys(&mut a, "ijii");
+    keys(&mut a, "iii");
     wait(&mut a, |_, s| s.contains("VIM INSERT"));
     keys(&mut a, "Mine");
     wait(&mut a, |_, s| s.contains("MineOriginal"));
@@ -430,14 +431,13 @@ fn padded_preview_in_each_split_and_immediate_jk_move() {
         let r = p.rect;
         let row: String = (r.x..r.right()).map(|x| b[(x, r.y)].symbol()).collect();
         let body = "x".repeat(usize::from(r.width) - 4);
-        if win == a.win {
-            assert_eq!(row, format!(" {body}  "));
-        } else {
-            assert_eq!(row, format!("  {body}  "));
-        }
+        assert_eq!(row, format!("  {body}  "));
+        let middle = r.y + r.height / 2;
+        let marked = (middle - 1..=middle).any(|y| b[(r.x, y)].symbol() == "");
+        assert_eq!(marked, win == a.win);
     }
     let last = a.page().visible.last().unwrap().0;
-    a.select(last as isize);
+    a.select((last - a.page().current()) as isize);
     let anchor = a.page().pos;
     let block = a.page().current();
     keys(&mut a, "j");
@@ -460,11 +460,14 @@ fn outline_guides_folding_navigation_and_tree_disclosure() {
     keys(&mut a, " e o");
     let s = screen(&mut a);
     assert!(
-        s.contains("├ 󰬶 one") && s.contains("│ └ 󰬶 nested") && s.contains("└ 󰬶 two"),
+        s.contains(" 󰬶 root")
+            && s.contains("   󰬶 one")
+            && s.contains("  │ └ 󰬶 nested")
+            && s.contains("  └ 󰬶 two"),
         "{s}"
     );
     keys(&mut a, "lh");
-    assert!(screen(&mut a).contains("⏵ one"));
+    assert!(screen(&mut a).contains("   󰬶 one"));
     keys(&mut a, "j");
     assert_eq!(a.outline.idx, 2);
     keys(&mut a, "kll");
@@ -477,6 +480,54 @@ fn outline_guides_folding_navigation_and_tree_disclosure() {
     key(&mut a, Char('l'), Mods::ALT);
     assert_eq!(a.focus, Focus::Outline);
     assert_eq!(a.outline.idx, 2);
+}
+
+#[test]
+fn outline_keeps_the_reading_heading_separate_from_the_keyboard_cursor() {
+    use crate::palette::{SELECT_BG, TABLE_RULE};
+    let (_dir, mut a) = setup("# Root\n## First\n### Left\n### Right\n## Last");
+    keys(&mut a, " o2j");
+    let b = draw(&mut a, 118, 24);
+    let Rect { x, y, .. } = a.right;
+    assert_eq!(b[(x + 4, y)].fg, Color::from_u32(0x84deaf));
+    assert_eq!(b[(x + 4, y)].bg, SELECT_BG);
+    assert_eq!(b[(x + 8, y)].bg, Color::Reset);
+    assert_eq!(b[(x, y + 2)].bg, TABLE_RULE);
+    assert_eq!(b[(x + 2, y + 2)].symbol(), "│");
+    assert_eq!(b[(x + 4, y + 2)].symbol(), "├");
+    assert_eq!(b[(x + 4, y + 3)].symbol(), "└");
+    assert_eq!(b[(x + 6, y + 2)].fg, Color::from_u32(0xe08ba0));
+    assert_eq!(b[(x + 8, y + 2)].fg, Color::from_u32(0xb8ccdc));
+    assert_eq!(b[(a.right.right() - 1, y + 2)].bg, SELECT_BG);
+    key(&mut a, Tab, Mods::NONE);
+    keys(&mut a, "j");
+    let b = draw(&mut a, 118, 24);
+    assert_eq!(b[(x + 4, y)].bg, Color::Reset);
+    assert_eq!(b[(x + 8, y + 2)].fg, Color::from_u32(0x84deaf));
+    assert_eq!(b[(x, y + 3)].bg, TABLE_RULE);
+    keys(&mut a, "hhj");
+    let b = draw(&mut a, 118, 24);
+    assert_eq!(b[(x + 2, y + 1)].symbol(), "");
+    assert_eq!(b[(x + 4, y + 1)].symbol(), "󰬶");
+    assert_eq!(b[(x + 6, y + 1)].fg, Color::from_u32(0x84deaf));
+    assert_eq!(b[(x + 6, y + 2)].symbol(), "L");
+}
+
+#[test]
+fn outline_leaves_room_for_deep_titles_in_narrow_windows() {
+    let (_dir, mut a) = setup("# a\n## b\n### c\n#### d\n##### e\n###### 末尾\n# next");
+    keys(&mut a, " o5j");
+    for width in [12, 18, 26, 36, 48, 118] {
+        let b = draw(&mut a, width, 14);
+        let r = a.right;
+        let line: String = (r.x..r.right()).map(|x| b[(x, r.y + 5)].symbol()).collect();
+        assert!(line.contains('末'), "{width} {line:?}");
+        if width == 118 {
+            assert!(line.starts_with("          └ 󰬶 末"), "{line:?}");
+            assert_eq!(b[(r.x, r.y + 6)].symbol(), " ");
+            assert_eq!(b[(r.x + 2, r.y + 6)].symbol(), "󰬶");
+        }
+    }
 }
 
 #[test]
@@ -499,7 +550,7 @@ fn incremental_edit_preserves_preview_and_matches_full_redraw() {
     let (_t, mut a) = setup("## Title\n\nFirst\nSecond\n\nTail");
     let mut term = Terminal::new(TestBackend::new(118, 24)).unwrap();
     let mut display = crate::display::Display::default();
-    keys(&mut a, "iji");
+    keys(&mut a, "ii");
     wait(&mut a, |_, s| s.contains("VIM NORMAL"));
     display.draw(&mut term, &mut a, &mut vec![]).unwrap();
     for (input, expected) in [
@@ -591,7 +642,7 @@ fn write_keeps_entire_new_source_in_the_editor_until_exit() {
 fn saving_in_middle_preserves_neighbors_and_other_split() {
     let (_dir, mut app) = setup("AboveIt\n\nOldPart\n\nBelowIt");
     key(&mut app, Char('w'), Mods::CONTROL);
-    keys(&mut app, "viji");
+    keys(&mut app, "vii");
     wait(&mut app, |_, s| s.contains("VIM NORMAL"));
     keys(&mut app, "cc");
     wait(&mut app, |_, s| s.contains("VIM INSERT"));
@@ -677,7 +728,7 @@ fn shared_plugins_reach_page_colors_icons_source_copy_and_gallery() {
         root.path().into(),
         vec![path],
         Mode::Blocks,
-        pt_markdown::Plugins::new(&config, "lab"),
+        pt_render::Plugins::new(&config, "lab"),
     )
     .unwrap();
     let buffer = draw(&mut app, 78, 21);
@@ -691,9 +742,11 @@ fn shared_plugins_reach_page_colors_icons_source_copy_and_gallery() {
     }
     assert_eq!(app.page().snippet().as_deref(), Some("abc\n"));
     keys(&mut app, "m");
+    assert!(screen(&mut app).contains("sample · 1/2"));
+    keys(&mut app, "n");
     let table = screen(&mut app);
     assert!(
-        table.contains("Table · 1/1") && table.contains("Name") && table.contains("42"),
+        table.contains("Table · 2/2") && table.contains("Name") && table.contains("42"),
         "{table}"
     );
     keys(&mut app, "s");
@@ -726,4 +779,27 @@ fn failed_images_keep_their_reason_in_body_footer_and_fullscreen() {
             app.page().media_error.is_none() && frame.contains('▀')
         });
     }
+}
+
+#[test]
+fn refresh_reuses_the_index_for_identical_text_and_follows_changes_in_open_directories() {
+    let (root, mut a) = setup("A\n\nB\n\nC");
+    let sub = root.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    keys(&mut a, " ekl");
+    let old = a.doc().text.clone();
+    let before = a.doc().stamp;
+    let replacement = root.path().join("replacement");
+    fs::write(&replacement, old.as_bytes()).unwrap();
+    fs::rename(replacement, &a.doc().path).unwrap();
+    a.refresh();
+    assert_ne!(a.doc().stamp, before);
+    assert!(std::sync::Arc::ptr_eq(&a.doc().text, &old));
+    let file = sub.join("new.md");
+    fs::write(&file, "nested").unwrap();
+    a.refresh();
+    assert!(screen(&mut a).contains("new.md"));
+    fs::remove_file(file).unwrap();
+    a.refresh();
+    assert!(!screen(&mut a).contains("new.md"));
 }

@@ -11,7 +11,7 @@ fn delete_paste_and_history_preserve_source_and_selection() {
     let block = "~~~rust\r\nlet s = \"中文\";\r\n~~~";
     let start = format!("# A\r\n\r\n{block}\r\n\r\n尾段\r\n");
     let (_dir, mut a) = setup(&start);
-    keys(&mut a, "ijd");
+    keys(&mut a, "id");
     check(&a, "# A\r\n\r\n尾段\r\n", 1);
     keys(&mut a, "p");
     let moved = format!("# A\r\n\r\n尾段\r\n\r\n{block}\r\n");
@@ -35,7 +35,7 @@ fn delete_paste_and_history_preserve_source_and_selection() {
 #[test]
 fn empty_block_and_tightly_spaced_neighbors() {
     let (_dir, mut a) = setup("甲\n# 标题\n乙");
-    keys(&mut a, "ijd");
+    keys(&mut a, "id");
     check(&a, "甲\n\n乙", 1);
     keys(&mut a, "ujykp");
     check(&a, "甲\n# 标题\n\n乙\n\n乙", 2);
@@ -176,7 +176,7 @@ fn selection_dims_only_unselected_blocks_without_moving_text() {
     let before = draw(&mut a, 118, 24);
     let r = a.page().rect;
     for (action, markers, bright) in [
-        ("i", ["", "", "", "", "", "", "", "", ""], 0..2),
+        ("igg", ["", "", "", "", "", "", "", "", ""], 0..2),
         ("vjj", ["", "│", "│", "", "│", "│", "│", "", ""], 0..8),
         ("k", ["", "│", "│", "", "", "", "", "", ""], 0..6),
         ("jvvkk", ["", "│", "│", "", "│", "│", "│", "", ""], 0..8),
@@ -233,7 +233,7 @@ fn selection_uses_one_text_column_without_image_overlays_in_every_mode() {
 #[test]
 fn visual_rail_continues_through_the_viewport_edges() {
     let (_dir, mut a) = setup("first\n\nsecond\n\nthird\n\nfourth");
-    keys(&mut a, "ivjj");
+    keys(&mut a, "iggvjj");
     let b = draw(&mut a, 48, 6);
     assert_eq!(rail(&b, a.page().rect), ["│", "", "│", ""]);
     keys(&mut a, "vvkk");
@@ -264,10 +264,10 @@ fn block_cursor_skips_spacers_and_stays_visible_inside_a_tall_block() {
     let (_dir, mut a) = setup(&"row\n\n".repeat(30));
     keys(&mut a, "i");
     key(&mut a, Char('d'), Mods::CONTROL);
-    assert_eq!(a.page().select, Some(6));
+    assert_eq!(a.page().select, Some(11));
     assert!(screen(&mut a).contains(" row"));
     key(&mut a, Char('u'), Mods::CONTROL);
-    assert_eq!(a.page().select, Some(0));
+    assert_eq!(a.page().select, Some(5));
 
     let (_dir, mut a) = setup(&"row  \n".repeat(30));
     keys(&mut a, "i");
@@ -304,7 +304,7 @@ fn read_v_starts_visual_at_the_current_block_without_opening_an_editor() {
 #[test]
 fn visual_selection_tracks_cursor_in_both_directions_and_cancels_in_stages() {
     let (_dir, mut a) = setup("first\n\nsecond\n\nthird\n\nlast");
-    keys(&mut a, "ijv2j");
+    keys(&mut a, "iv2j");
     assert_eq!(a.page().selected_blocks(), 1..4);
     let rendered = screen(&mut a);
     assert!(rendered.contains("VISUAL · 3"), "{rendered}");
@@ -336,7 +336,7 @@ fn visual_yank_reverse_preserves_raw_markdown_and_pastes_below_range() {
     let middle = "## 标题\r\n\r\n\r\n~~~py\r\nprint('abc')\r\n~~~";
     let text = format!("head\r\n\r\n{middle}\r\n\r\nend\r\n");
     let (_dir, mut a) = setup(&text);
-    keys(&mut a, "i2jvky");
+    keys(&mut a, "ivky");
     check(&a, &text, 1);
     assert!(a.page().visual_anchor.is_none());
     assert_eq!(a.block_register.as_deref(), Some(middle));
@@ -356,7 +356,7 @@ fn visual_yank_reverse_preserves_raw_markdown_and_pastes_below_range() {
 fn visual_delete_and_restore_middle_last_and_whole_document() {
     let text = "top\n# A\n\n- item\n- next\n\n## B\nbottom";
     let (_dir, mut a) = setup(text);
-    keys(&mut a, "ijv2jd");
+    keys(&mut a, "ikv2jd");
     check(&a, "top\n\nbottom", 1);
     assert_eq!(
         a.block_register.as_deref(),
@@ -384,7 +384,7 @@ fn visual_delete_and_restore_middle_last_and_whole_document() {
 #[test]
 fn visual_selection_is_per_pane_and_follows_external_insertions() {
     let (dir, mut a) = setup("one\n\ntwo\n\nthree\n\nfour");
-    keys(&mut a, "ijvj");
+    keys(&mut a, "ivj");
     key(&mut a, Char('w'), Mods::CONTROL);
     keys(&mut a, "v");
     assert!(a.page().visual_anchor.is_none());

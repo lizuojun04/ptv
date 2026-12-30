@@ -1,5 +1,9 @@
 mod git;
-use crate::{clip, palette, rich};
+use crate::{
+    clip,
+    doc::{Stamp, stamp},
+    palette, rich,
+};
 use ratatui::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
@@ -46,6 +50,7 @@ pub struct Tree {
     git: git::Git,
     pub root: PathBuf,
     nodes: Vec<Node>,
+    listed: Vec<(PathBuf, Option<Stamp>)>,
     rows: Vec<usize>,
     show_ignored: bool,
     expanded: HashSet<PathBuf>,
@@ -89,6 +94,7 @@ impl Tree {
         Self {
             root,
             nodes: vec![],
+            listed: vec![],
             rows: vec![],
             show_ignored: false,
             git: git::Git::default(),
@@ -158,11 +164,24 @@ impl Tree {
         let p = self.selected().unwrap_or(&self.root);
         if p.is_dir() { p } else { p.parent().unwrap() }
     }
+    pub fn sync(&mut self) -> io::Result<()> {
+        if self.listed.is_empty() || self.listed.iter().any(|(p, old)| stamp(p) != *old) {
+            return self.refresh(None);
+        }
+        self.refresh_git();
+        Ok(())
+    }
     pub fn refresh(&mut self, focus: Option<&Path>) -> io::Result<()> {
         let focus = focus.or_else(|| self.selected()).map(Path::to_owned);
         let mut nodes = vec![];
         self.expanded.retain(|p| p.is_dir());
+        // Snapshot before enumeration so a concurrent rename still triggers the next scan.
+        let listed = std::iter::once(&self.root)
+            .chain(&self.expanded)
+            .map(|p| (p.clone(), stamp(p)))
+            .collect();
         list(&self.root, 0, &self.expanded, &mut nodes)?;
+        self.listed = listed;
         self.nodes = nodes;
         self.refresh_git();
         self.filter(focus);

@@ -174,11 +174,11 @@ pub fn preview(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     out.flush()
 }
 
-pub fn run(
+pub fn run<'a>(
     action: Action,
     root: &Path,
     file: &Path,
-    buffers: &[PathBuf],
+    buffers: impl Iterator<Item = &'a Path>,
 ) -> io::Result<Option<(PathBuf, usize)>> {
     let mut fzf = Command::new("fzf");
     fzf.current_dir(root)
@@ -238,7 +238,6 @@ pub fn run(
     let result = match action {
         Action::Files => rg(root, None, &mut input),
         Action::Buffers => buffers
-            .iter()
             .enumerate()
             .try_for_each(|(i, p)| {
                 let marker = if p == file { "%" } else { " " };

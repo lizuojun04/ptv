@@ -1,4 +1,4 @@
-pub use pt_markdown::theme::*;
+pub use pt_render::theme::*;
 use ratatui::prelude::*;
 
 pub const SELECT_BG: Color = Color::from_u32(0x112533);

@@ -9,7 +9,7 @@ fn blank_lines_belong_to_exactly_one_editor_and_survive_copy_delete_undo() {
     for (i, expected) in ["\nA\n\n\n\n", "B\n\n\n", "C\n\n"].iter().enumerate() {
         assert_eq!(Change::new(a.doc(), i).source(), *expected);
     }
-    keys(&mut a, "ijy");
+    keys(&mut a, "iy");
     assert_eq!(a.block_register.as_deref(), Some("B\n\n\n"));
     keys(&mut a, "p");
     assert_eq!(

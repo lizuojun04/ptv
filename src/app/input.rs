@@ -55,7 +55,7 @@ impl App {
             if key == Char('e') && k.modifiers.contains(Mods::CONTROL) {
                 self.preview = None;
                 self.action = Some(Action::Editor)
-            } else if !v.key(key) {
+            } else if !v.key(k) {
                 self.preview = None
             }
             return Ok(());
@@ -278,14 +278,14 @@ impl App {
                 if selection {
                     self.start_edit(None)?
                 } else {
-                    self.select(0)
+                    self.page_mut().select_middle()
                 }
             }
             Char('i') => self.notice = "Ctrl+E  Open in $EDITOR".into(),
-            Char('m') if self.doc().md || self.doc().media => {
+            Char('m') if self.id() != 0 => {
                 self.preview = self.page().media(self.doc(), &self.library.renderer);
                 if self.preview.is_none() {
-                    self.notice = "No media in this document".into()
+                    self.notice = "No preview in this document".into()
                 }
             }
             Char('y') => {

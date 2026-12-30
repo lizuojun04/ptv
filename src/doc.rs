@@ -3,7 +3,6 @@ mod edit;
 use crate::rich;
 pub use change::Change;
 pub use edit::{Edit, Insert};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{
     fs, io,
     ops::Range,
@@ -50,6 +49,23 @@ pub struct Doc {
 impl Doc {
     pub fn load(path: PathBuf) -> io::Result<Self> {
         let stamp = stamp(&path);
+        let (text, media) = Self::read(&path)?;
+        let mut doc = Self::parse(path, text.into(), stamp);
+        doc.media = media;
+        Ok(doc)
+    }
+
+    pub fn reread(&self, stamp: Option<Stamp>) -> io::Result<Option<Self>> {
+        let (text, media) = Self::read(&self.path)?;
+        if !media && text == *self.text {
+            return Ok(None);
+        }
+        let mut doc = Self::parse(self.path.clone(), text.into(), stamp);
+        doc.media = media;
+        Ok(Some(doc))
+    }
+
+    fn read(path: &Path) -> io::Result<(String, bool)> {
         if !path.is_file() {
             return Err(io::Error::other("Select a regular file"));
         }
@@ -61,18 +77,15 @@ impl Doc {
             use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
             let name = path.file_name().unwrap().to_string_lossy();
             let uri = utf8_percent_encode(&name, NON_ALPHANUMERIC);
-            let text = format!("![]({uri})");
-            let mut doc = Self::parse(path, text.into(), stamp);
-            doc.media = true;
-            return Ok(doc);
+            return Ok((format!("![]({uri})"), true));
         }
-        let text = match fs::read_to_string(&path) {
+        let text = match fs::read_to_string(path) {
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 "[Binary file · Ctrl+E to open in $EDITOR]".into()
             }
             result => result?,
         };
-        Ok(Self::parse(path, text.into(), stamp))
+        Ok((text, false))
     }
     pub fn empty(root: &Path) -> Self {
         Self::parse(root.join(""), "".into(), None)
@@ -116,7 +129,7 @@ impl Doc {
         })
     }
     pub fn may_contain_media(raw: &str) -> bool {
-        raw.contains(['[', '<', '$', '~', char::from(96), '\\'])
+        raw.starts_with([' ', '\t']) || raw.contains(['[', '<', '$', '~', char::from(96), '\\'])
     }
     pub fn at_line(&self, line: usize) -> usize {
         self.blocks
@@ -130,49 +143,23 @@ impl Doc {
     }
     fn index(&mut self) {
         let src = &*self.text;
-        let mut ranges: Vec<Range<usize>> = vec![];
-        let mut headings = Vec::new();
-        if self.md {
-            let parser = Parser::new_ext(src, rich::options());
-            for (_, def) in parser.reference_definitions().iter() {
+        let (ranges, headings) = if self.md {
+            let index = pt_render::markdown::Index::new(src);
+            for def in index.references {
                 self.refs.push('\n');
-                self.refs.push_str(&src[def.span.clone()]);
+                self.refs.push_str(&src[def]);
                 self.refs.push('\n');
             }
-            let mut depth = 0;
-            let mut head = None;
-            for (event, span) in parser.into_offset_iter() {
-                if depth == 0 {
-                    ranges.push(span.clone())
-                }
-                match event {
-                    Event::Start(tag) => {
-                        if let Tag::Heading { level, .. } = tag {
-                            head = Some((level as usize, String::new(), span.start))
-                        }
-                        depth += 1;
-                    }
-                    Event::End(tag) => {
-                        depth -= 1;
-                        if matches!(tag, TagEnd::Heading(_))
-                            && let Some(h) = head.take()
-                        {
-                            headings.push(h)
-                        }
-                    }
-                    Event::Text(t) | Event::Code(t) | Event::InlineMath(t) if head.is_some() => {
-                        head.as_mut().unwrap().1.push_str(&t)
-                    }
-                    _ => {}
-                }
-            }
+            (index.blocks, index.headings)
         } else {
+            let mut ranges = Vec::new();
             let mut offset = 0;
             for s in src.split_inclusive('\n') {
                 ranges.push(offset..offset + s.len());
                 offset += s.len()
             }
-        }
+            (ranges, Vec::new())
+        };
         // Markdown offsets need to include indentation but exclude the line ending.
         let mut at = 0;
         let mut line = 1;

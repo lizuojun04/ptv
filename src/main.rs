@@ -4,7 +4,7 @@ mod display;
 mod doc;
 mod editor;
 mod external;
-use pt_markdown::{graphics, markdown as rich};
+use pt_render::{graphics, layout as rich};
 mod layout;
 mod page;
 mod palette;
@@ -91,18 +91,20 @@ fn run(app: &mut app::App) -> io::Result<()> {
     let mut dirty = true;
     let mut placements = vec![];
     let mut preview = false;
+    let mut warm = None;
+    let mut prepare = true;
     while !app.exit {
         dirty |= app.tick();
         if let Some(action) = app.action.take() {
             graphics.clear(term.backend_mut())?;
             drop(Screen);
-            let buffers: Vec<_> = app
+            let buffers = app
                 .docs
                 .values()
                 .filter(|d| d.stamp.is_some())
-                .map(|d| d.path.clone())
-                .collect();
-            let result = external::run(action, app.root(), app.editor_file(), &buffers);
+                .map(|d| d.path.as_path());
+            prepare |= matches!(action, external::Action::Editor);
+            let result = external::run(action, &mut warm, app.root(), app.editor_file(), buffers);
             start()?;
             term.clear()?;
             display = display::Display::default();
@@ -128,6 +130,10 @@ fn run(app: &mut app::App) -> io::Result<()> {
             let viewport = display.draw(&mut term, app, &mut placements)?;
             graphics.sync(term.backend_mut(), viewport, &placements)?;
             dirty = false;
+            if prepare && app.editor_file().is_file() {
+                warm = external::Warm::start();
+                prepare = false;
+            }
         } else if repaint && app.editing() {
             display.update_editor(&mut term, app)?;
         }
@@ -233,7 +239,7 @@ fn launch() -> io::Result<()> {
         root,
         files,
         mode,
-        pt_markdown::Plugins::new(&manifests, &theme),
+        pt_render::Plugins::new(&manifests, &theme),
     )?)
 }
 fn main() {

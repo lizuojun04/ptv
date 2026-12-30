@@ -255,7 +255,14 @@ impl App {
             ("v / V / Ctrl+v   y", "Visual / line / rectangle · yank"),
             (":w    :q!", "Save · discard changes since last write"),
             ("Ctrl+e", "Edit the whole file with $EDITOR"),
-            ("m   n/p   q/m", "Media · next / previous · back"),
+            (
+                "m   n/p   s   q/m",
+                "Preview · next/previous · source · back",
+            ),
+            (
+                "CSV/TSV   hjkl w Enter y",
+                "Move · layout · inspect · copy field",
+            ),
             (
                 "Media   y / c / Y",
                 "File or PNG · path/source · view/frame",
@@ -312,7 +319,7 @@ impl App {
                 .filter(|d| d.stamp.is_some())
                 .map(|d| d.path.clone())
                 .chain(self.pages.values().flat_map(|p| p.assets()))
-                .chain(v.path())
+                .chain(v.assets())
                 .collect();
             self.watch.track(tracked, vec![]);
             v.draw(f, &mut self.library, images);

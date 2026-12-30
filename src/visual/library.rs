@@ -7,7 +7,7 @@ pub(super) use input::Media;
 use input::{Download, local, web};
 use lru::LruCache;
 pub use preview::Preview;
-use pt_markdown::{
+use pt_render::{
     CellSize, Diagram, Document, Kind, MediaId, Mode, Motion, Placement, Plugins, Renderer,
     Request, Status, Update, preview::Viewer,
 };

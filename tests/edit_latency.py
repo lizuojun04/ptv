@@ -44,6 +44,8 @@ def measure(binary, legacy, count, delay):
         try:
             press(b"", b"READ")
             press(b"i", b"BLOCK")
+            if not legacy:
+                press(b"gg", "".encode())
             for i in range(count + 1):
                 time.sleep(delay)
                 opened = press(b"i", b"INSERT" if legacy else b"NORMAL", "open" if i else "first open")

@@ -65,7 +65,7 @@ impl App {
         root: PathBuf,
         paths: Vec<PathBuf>,
         mode: Mode,
-        plugins: pt_markdown::Plugins,
+        plugins: pt_render::Plugins,
     ) -> io::Result<Self> {
         let mut docs = BTreeMap::new();
         let mut next = 1;
@@ -284,18 +284,19 @@ impl App {
             return Ok(false);
         }
         let old = &self.docs[&id];
-        if old.stamp == crate::doc::stamp(&old.path) {
+        let stamp = crate::doc::stamp(&old.path);
+        if old.stamp == stamp {
             return Ok(false);
         }
-        let next = Doc::load(old.path.clone())?;
-        self.watch.sync(&next.path, next.stamp);
-        if self.tree.visible && next.path.starts_with(&self.tree.root) {
+        let next = old.reread(stamp)?;
+        self.watch.sync(&old.path, stamp);
+        if self.tree.visible && old.path.starts_with(&self.tree.root) {
             self.tree.refresh_git();
         }
-        if next.text == old.text && !old.media {
-            self.docs.get_mut(&id).unwrap().stamp = next.stamp;
+        let Some(next) = next else {
+            self.docs.get_mut(&id).unwrap().stamp = stamp;
             return Ok(false);
-        }
+        };
         for p in self.pages.values_mut() {
             p.moved(id, old, &next)
         }
@@ -323,7 +324,7 @@ impl App {
             }
         }
         if self.tree.visible
-            && let Err(e) = self.tree.refresh(None)
+            && let Err(e) = self.tree.sync()
         {
             self.notice = e.to_string()
         }
@@ -374,7 +375,7 @@ impl App {
             }
         }
         if tree {
-            if let Err(e) = self.tree.refresh(None) {
+            if let Err(e) = self.tree.sync() {
                 self.notice = e.to_string()
             }
             redraw = true;

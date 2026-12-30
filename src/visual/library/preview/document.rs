@@ -1,0 +1,230 @@
+use super::*;
+use crossterm::event::{
+    KeyCode::{PageDown, PageUp},
+    KeyModifiers,
+};
+use pt_render::{Adapter, Format, preview::Grid};
+use ratatui::widgets::Paragraph;
+
+#[derive(Default)]
+pub(super) struct Pane {
+    pub block: Option<Block>,
+    grid: Grid,
+    top: usize,
+    page: usize,
+    source_top: usize,
+    left: u16,
+    highlighted: Option<rich::Lines>,
+    offsets: Vec<usize>,
+}
+impl Pane {
+    pub fn assets(&self) -> Vec<PathBuf> {
+        self.block
+            .as_ref()
+            .map(|b| b.borrow().assets().cloned().collect())
+            .unwrap_or_default()
+    }
+    pub fn cell(&self) -> Option<Result<String, &'static str>> {
+        let view = self.block.as_ref()?.borrow();
+        let doc = view.document.as_ref()?;
+        doc.table()?;
+        Some(
+            self.grid
+                .cell(doc)
+                .map(|c| c.into_owned())
+                .ok_or("No field"),
+        )
+    }
+
+    pub fn key(&mut self, event: KeyEvent, source: bool) -> bool {
+        if !source && let Some(block) = &self.block {
+            let mut view = block.borrow_mut();
+            let doc = view.document.as_mut().unwrap();
+            if doc.table().is_some() {
+                return self.grid.key(doc, event);
+            }
+        }
+        let top = if source || self.block.is_none() {
+            &mut self.source_top
+        } else {
+            &mut self.top
+        };
+        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+        match event.code {
+            Esc | Char('q') => return false,
+            Char('j') | Down => *top = top.saturating_add(1),
+            Char('k') | Up => *top = top.saturating_sub(1),
+            Char('h') | Left => self.left = self.left.saturating_sub(4),
+            Char('l') | Right => self.left = self.left.saturating_add(4),
+            Char('0') => self.left = 0,
+            Char('g') => *top = 0,
+            Char('G') => *top = usize::MAX,
+            PageDown => *top = top.saturating_add(self.page),
+            PageUp => *top = top.saturating_sub(self.page),
+            Char('d') if ctrl => *top = top.saturating_add(self.page.div_ceil(2)),
+            Char('u') if ctrl => *top = top.saturating_sub(self.page.div_ceil(2)),
+            _ => (),
+        }
+        true
+    }
+
+    pub fn draw(
+        &mut self,
+        item: &Embed,
+        dir: &Path,
+        source: bool,
+        f: &mut Frame,
+        lib: &mut Library,
+        images: &mut Vec<Placement>,
+    ) {
+        let body = Rect {
+            height: f.area().height.saturating_sub(1),
+            ..f.area()
+        };
+        self.page = body.height as usize;
+        if body.is_empty() {
+            return;
+        }
+        if source || item.format().is_none() {
+            self.draw_source(item, source, f, body);
+            return;
+        }
+        let block = self.block.get_or_insert_with(|| {
+            let doc = item
+                .open(&lib.renderer, body.width, dir.to_string_lossy())
+                .unwrap();
+            View::markdown(doc, dir, &mut lib.sizes)
+        });
+        {
+            let mut view = block.borrow_mut();
+            let doc = view.document.as_mut().unwrap();
+            doc.resize(body.width);
+            if doc.table().is_some() {
+                self.grid.draw(doc, f, body);
+                return;
+            }
+            self.top = self.top.min(doc.height().saturating_sub(self.page));
+        }
+        let rows = self.top..self.top + self.page;
+        lib.fill(block, dir, rows.clone());
+        let view = block.borrow();
+        let doc = view.document.as_ref().unwrap();
+        for (i, line) in doc
+            .lines()
+            .iter()
+            .skip(self.top)
+            .take(self.page)
+            .enumerate()
+        {
+            f.render_widget(line, Rect::new(0, i as u16, body.width, 1));
+        }
+        for d in doc.visible(rows) {
+            d.paint(f, body, -(self.top as isize), images)
+        }
+        if doc.height() == 0 {
+            f.render_widget("No visible content · s source".fg(palette::TEAL), body)
+        }
+    }
+
+    fn draw_source(&mut self, item: &Embed, source: bool, f: &mut Frame, area: Rect) {
+        let raw = item.source();
+        let plain = matches!(item.format(), Some(Format::Csv | Format::Tsv))
+            || (item.format().is_none() && source);
+        // A large sheet needs only offsets and the currently visible source lines.
+        let lines = if plain {
+            if self.offsets.is_empty() {
+                self.offsets.push(0);
+                self.offsets
+                    .extend(raw.match_indices('\n').map(|(n, _)| n + 1));
+                if self.offsets.last() != Some(&raw.len()) {
+                    self.offsets.push(raw.len())
+                }
+            }
+            self.offsets.len() - 1
+        } else {
+            self.highlighted
+                .get_or_insert_with(|| item.source_lines())
+                .len()
+        };
+        self.source_top = self.source_top.min(lines.saturating_sub(self.page));
+        let visible: Vec<_> = (self.source_top..lines.min(self.source_top + self.page))
+            .map(|i| {
+                if plain {
+                    Line::from(rich::clean(
+                        raw[self.offsets[i]..self.offsets[i + 1]].trim_end_matches(['\r', '\n']),
+                    ))
+                } else {
+                    self.highlighted.as_ref().unwrap()[i].clone()
+                }
+            })
+            .collect();
+        let width = visible.iter().map(Line::width).max().unwrap_or(0);
+        self.left = self.left.min(
+            width
+                .saturating_sub(area.width as usize)
+                .min(u16::MAX as usize) as u16,
+        );
+        f.render_widget(Paragraph::new(visible).scroll((0, self.left)), area)
+    }
+
+    pub fn status(
+        &self,
+        item: &Embed,
+        source: bool,
+        page: &str,
+        notice: &str,
+        width: u16,
+    ) -> Line<'static> {
+        let label = match item.format() {
+            Some(fmt) => fmt.name(),
+            None if item.language().is_empty() => "Code",
+            None => item.language(),
+        };
+        let mut title = format!("{label}{page}");
+        let mut help = if source {
+            "s preview  c source"
+        } else {
+            "s source  c copy"
+        };
+        if !source && let Some(block) = &self.block {
+            let view = block.borrow();
+            let doc = view.document.as_ref().unwrap();
+            if let Some(t) = doc.table() {
+                let (row, col) = self.grid.position();
+                title.push_str(&format!(
+                    "  {}/{} rows  {}/{} cols",
+                    (row + 1).min(t.rows()),
+                    t.rows(),
+                    (col + 1).min(t.columns().len()),
+                    t.columns().len()
+                ));
+                if self.grid.detail() {
+                    help = "Esc back  y cell  s source";
+                } else {
+                    title.push_str(&format!("  {:?}", t.mode()));
+                    help = if t.scrollable() {
+                        "h/l cols  s source  w mode  Enter cell  y cell"
+                    } else {
+                        "s source  w mode  Enter cell  y cell  c copy"
+                    };
+                }
+            }
+        }
+        if title.len() + help.len() + 2 > width as usize && help.contains("w mode") {
+            help = "h/l  s source  w  Enter cell  y copy";
+        }
+        let mut line = Line::from(format!("{title}  ").fg(palette::SAPPHIRE));
+        if !notice.is_empty() {
+            line.push_span(notice.to_owned().fg(palette::MINT));
+        } else {
+            let text = format!("{help}  n/p switch  q/m back");
+            let hints = if line.width() + text.len() <= width as usize {
+                &text
+            } else {
+                help
+            };
+            line.spans.extend(palette::hint_spans(hints));
+        }
+        line
+    }
+}
