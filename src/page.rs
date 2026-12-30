@@ -14,24 +14,29 @@ use std::{
 };
 
 mod edit;
+mod navigation;
 mod scroll;
+pub use navigation::{Jump, paint_mark};
+mod hints;
+pub use hints::Hints;
 mod selection;
 pub use edit::EditSpan;
 
-fn source<'a>(doc: &Doc, raw: &'a str) -> Cow<'a, str> {
+fn source<'a>(doc: &Doc, raw: &'a str, offset: usize) -> Cow<'a, str> {
+    let raw = doc.anchors.block(raw, offset);
     if !doc.refs.is_empty()
         && raw.contains('[')
         && !raw.trim_start().starts_with(['~', '`'])
-        && !pt_render::markdown::html_document(raw)
+        && !pt_render::markdown::html_document(&raw)
     {
         format!("{raw}\n{}", doc.refs).into()
     } else {
-        raw.into()
+        raw
     }
 }
-fn render(doc: &Doc, raw: &str, w: usize, lib: &mut Library) -> Block {
+fn render(doc: &Doc, raw: &str, offset: usize, w: usize, lib: &mut Library) -> Block {
     if doc.md || doc.media {
-        lib.open(&source(doc, raw), w as u16, doc.dir())
+        lib.open(&source(doc, raw, offset), w as u16, doc.dir())
     } else {
         View::plain(rich::wrap(
             Line::from(rich::clean(raw.trim_start_matches('\u{feff}'))),
@@ -95,6 +100,7 @@ pub struct Page {
     pub visual_anchor: Option<usize>,
     follow_selection: bool,
     history: HashMap<usize, Anchor>,
+    pub jumps: navigation::History,
     cache: LruCache<usize, Block>,
     pin: Option<(Anchor, pt_render::Anchor, usize)>,
     width: usize,
@@ -113,6 +119,7 @@ impl Page {
             visual_anchor: None,
             follow_selection: false,
             history: HashMap::new(),
+            jumps: Default::default(),
             pin: None,
             cache: LruCache::new(384.try_into().unwrap()),
             width: 80,
@@ -145,6 +152,7 @@ impl Page {
         }
         self.history.insert(self.id, self.pos);
         self.id = id;
+        self.jumps.clear_marker();
         self.pos = self.history.remove(&id).unwrap_or_default();
         self.select = None;
         self.visual_anchor = None;
@@ -152,6 +160,7 @@ impl Page {
     }
     pub fn forget(&mut self, id: usize) {
         self.history.remove(&id);
+        self.jumps.forget(id);
     }
     pub fn reset(&mut self) {
         self.pin = None;
@@ -166,6 +175,19 @@ impl Page {
         }
     }
     pub fn moved(&mut self, id: usize, old: &Doc, next: &Doc) {
+        let tail = std::cell::OnceCell::new();
+        let suffix = || {
+            *tail.get_or_init(|| {
+                old.text
+                    .as_bytes()
+                    .iter()
+                    .rev()
+                    .zip(next.text.as_bytes().iter().rev())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            })
+        };
+        let matches = std::cell::OnceCell::new();
         let shift = |i: usize| {
             let i = i.min(old.blocks.len() - 1);
             let candidate = next.at_line(old.blocks[i].line);
@@ -174,27 +196,34 @@ impl Page {
             }
             // Keep the same paragraph on screen when an agent inserts material above it.
             let offset = old.blocks[i].bytes.start;
-            let same_end = old
-                .text
-                .as_bytes()
-                .iter()
-                .rev()
-                .zip(next.text.as_bytes().iter().rev())
-                .take_while(|(a, b)| a == b)
-                .count();
+            let same_end = suffix();
             if old.text.len() - offset <= same_end {
                 return next.at_byte(next.text.len() - (old.text.len() - offset));
             }
-            (0..next.blocks.len())
-                .filter(|&j| next.raw(j) == old.raw(i))
-                .min_by_key(|&j| j.abs_diff(candidate))
+            let map = matches.get_or_init(|| {
+                let mut map = HashMap::<&str, Vec<usize>>::new();
+                for j in 0..next.blocks.len() {
+                    map.entry(next.raw(j)).or_default().push(j);
+                }
+                map
+            });
+            let Some(found) = map.get(old.raw(i)) else {
+                return candidate;
+            };
+            let j = found.partition_point(|&x| x < candidate);
+            found[j.saturating_sub(1)..(j + 1).min(found.len())]
+                .iter()
+                .min_by_key(|&&x| x.abs_diff(candidate))
+                .copied()
                 .unwrap_or(candidate)
         };
+        self.jumps.remap(id, shift);
         if self.id == id {
+            self.jumps.clear_marker();
             self.pos.block = shift(self.pos.block);
             self.select = self.select.map(shift);
             self.visual_anchor = self.visual_anchor.map(shift);
-            if old.refs != next.refs || old.media {
+            if old.refs != next.refs || old.media || !old.anchors.same_notes(&next.anchors) {
                 self.reset()
             } else {
                 let stale: Vec<_> = self
@@ -214,9 +243,9 @@ impl Page {
         }
     }
     fn entry(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> &Block {
-        let block = self
-            .cache
-            .get_or_insert_mut(i, || render(doc, doc.raw(i), self.width, lib));
+        let block = self.cache.get_or_insert_mut(i, || {
+            render(doc, doc.raw(i), doc.blocks[i].bytes.start, self.width, lib)
+        });
         lib.reflow(block, self.width as u16, doc.dir());
         block
     }
@@ -310,7 +339,7 @@ impl Page {
                 }
             } else {
                 let layout = renderer.render(
-                    source(doc, raw),
+                    source(doc, raw, doc.blocks[i].bytes.start),
                     self.width as u16,
                     doc.dir().to_string_lossy(),
                 );

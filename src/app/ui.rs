@@ -125,6 +125,8 @@ impl App {
             format!("{} {}", e.label(), e.mode().to_uppercase())
         } else if self.picker.is_some() {
             "OPEN".to_owned()
+        } else if self.hints.is_some() {
+            "LINK".to_owned()
         } else if matches!(self.focus, Focus::Page(_)) && page.visual_anchor.is_some() {
             format!("VISUAL · {}", page.selected_blocks().len())
         } else {
@@ -151,6 +153,8 @@ impl App {
         } else {
             let msg = if self.picker.is_some() {
                 "Choose a window · Esc cancel"
+            } else if self.hints.is_some() {
+                "Type hint · Esc cancel"
             } else if !self.notice.is_empty() {
                 &self.notice
             } else if self.editing() {
@@ -175,7 +179,7 @@ impl App {
                         "j/k move   v visual   i source   o/O below/above   d/y/p delete/copy/paste   u/r undo/redo   q back"
                     }
                     _ if doc.md => page.media_error.unwrap_or(
-                        "i block   v visual   m preview   Space e files   Space o outline   ? help",
+                        "i block   v visual   F links   m preview   Space o outline   ? help",
                     ),
                     _ if doc.media => page
                         .media_error
@@ -241,6 +245,8 @@ impl App {
                 "j/k   u/d   b/f",
                 "Line, half page, page · gg / G start, end",
             ),
+            ("F   Space fa", "Follow visible link / find anchor"),
+            ("Ctrl+o   Ctrl+i / Tab", "Older / newer jump"),
             ("Space e / o", "File explorer / Outline"),
             ("Space j/k   Space w", "Next / previous tab · close tab"),
             ("Space ff / fb / fl", "Find files / buffers / live grep"),
@@ -323,6 +329,20 @@ impl App {
                 .collect();
             self.watch.track(tracked, vec![]);
             v.draw(f, &mut self.library, images);
+            if self
+                .hints
+                .as_mut()
+                .is_some_and(|h| !h.reposition(v.hints()))
+            {
+                self.hints = None;
+            }
+            if let Some(hints) = &self.hints {
+                hints.draw(f.buffer_mut(), area.right().saturating_sub(2));
+                f.render_widget(
+                    " LINK  Type hint · Esc cancel".fg(MINT),
+                    Rect::new(0, area.bottom() - 1, area.width, 1),
+                );
+            }
             self.library
                 .renderer
                 .plugins()
@@ -432,6 +452,13 @@ impl App {
         for (r, v) in seps {
             rule(f, r, v)
         }
+        if self
+            .hints
+            .as_mut()
+            .is_some_and(|h| !h.reposition(self.pages[&self.win].hints()))
+        {
+            self.hints = None;
+        }
         self.footer(f, Rect::new(0, area.height - 1, area.width, 1));
         if self.picker.is_some() {
             images.clear();
@@ -458,6 +485,14 @@ impl App {
                     Rect::new(a.x, a.y + h / 2, w, 1),
                 )
             }
+        }
+        if !editing {
+            for page in self.pages.values().filter(|p| !p.rect.is_empty()) {
+                page.draw_jump(f.buffer_mut());
+            }
+        }
+        if let Some(hints) = &self.hints {
+            hints.draw(f.buffer_mut(), self.page().rect.right());
         }
         if self.help {
             images.clear();

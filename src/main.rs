@@ -104,17 +104,33 @@ fn run(app: &mut app::App) -> io::Result<()> {
                 .filter(|d| d.stamp.is_some())
                 .map(|d| d.path.as_path());
             prepare |= matches!(action, external::Action::Editor);
-            let result = external::run(action, &mut warm, app.root(), app.editor_file(), buffers);
+            let result = external::run(
+                action,
+                &mut warm,
+                app.root(),
+                if matches!(action, external::Action::Anchors) {
+                    &app.doc().path
+                } else {
+                    app.editor_file()
+                },
+                buffers,
+                &app.doc().anchors,
+            );
             start()?;
             term.clear()?;
             display = display::Display::default();
             app.refresh();
-            if let Err(e) = result.and_then(|res| {
-                if let Some((p, line)) = res {
-                    app.open(&p, line)
-                } else {
+            if let Err(e) = result.and_then(|res| match res {
+                Some(external::Choice::File(p, line)) => app.open(&p, line),
+                Some(external::Choice::Anchor(id)) => {
+                    if let Some(i) = app.doc().anchors.find(&id) {
+                        app.go_anchor(i)
+                    } else {
+                        app.notice = "Anchor no longer available".into()
+                    }
                     Ok(())
                 }
+                None => Ok(()),
             }) {
                 app.notice = e.to_string()
             }

@@ -1,6 +1,7 @@
-use super::Action;
+use super::{Action, Choice};
 use crate::{rich, tree};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use pt_render::navigation::{Catalog, Kind};
 use ratatui::style::Color;
 use std::{
     env,
@@ -26,6 +27,7 @@ fn prompt(root: &Path, action: Action) -> String {
     let name = match action {
         Action::Buffers => "Buffers  ",
         Action::Text => "Grep  ",
+        Action::Anchors => "Anchors  ",
         _ => "",
     };
     let display = rich::clean(&path.to_string_lossy()).replace('\n', "⏎");
@@ -179,7 +181,8 @@ pub fn run<'a>(
     root: &Path,
     file: &Path,
     buffers: impl Iterator<Item = &'a Path>,
-) -> io::Result<Option<(PathBuf, usize)>> {
+    anchors: &Catalog,
+) -> io::Result<Option<Choice>> {
     let mut fzf = Command::new("fzf");
     fzf.current_dir(root)
         .env("PTV_EXE", env::current_exe()?)
@@ -192,7 +195,11 @@ pub fn run<'a>(
             "--print0",
             "--pointer=▌",
             "--delimiter=\t",
-            "--with-nth=3..",
+            if matches!(action, Action::Anchors) {
+                "--with-nth=4.."
+            } else {
+                "--with-nth=3.."
+            },
             "--preview",
             r#"exec "$PTV_EXE" --picker-preview {1} {2}"#,
             if crossterm::terminal::size().is_ok_and(|(w, _)| w < 94) {
@@ -250,6 +257,28 @@ pub fn run<'a>(
                 )
             })
             .and_then(|()| input.flush()),
+        Action::Anchors => {
+            let path = B64.encode(file.as_os_str().as_bytes());
+            anchors
+                .entries()
+                .iter()
+                .enumerate()
+                .try_for_each(|(index, h)| {
+                    let kind = match h.kind {
+                        Kind::Heading(d) => format!("H{d}"),
+                        Kind::Html => "HTML".into(),
+                        Kind::Definition => "NOTE".into(),
+                        Kind::Reference => "REF".into(),
+                    };
+                    let label = rich::clean(&format!("{}  #{}", h.title, h.id)).replace('\n', " ");
+                    write!(
+                        input,
+                        "{path}\t{}\t{index}\t\x1b[90m{:>5}  \x1b[36m{kind:<5}\x1b[0m {label}\0",
+                        h.line, h.line
+                    )
+                })
+                .and_then(|()| input.flush())
+        }
         Action::Text => Ok(()),
         Action::Editor => unreachable!(),
     };
@@ -271,13 +300,21 @@ pub fn run<'a>(
     if out.stdout.is_empty() {
         return Ok(None);
     }
-    let mut fields = out.stdout.splitn(3, |b| *b == b'\t');
+    let mut fields = out.stdout.splitn(4, |b| *b == b'\t');
     let file = decode(fields.next().unwrap())?;
     let line = fields
         .next()
         .and_then(|s| std::str::from_utf8(s).ok()?.parse().ok())
         .ok_or_else(|| io::Error::other("Invalid fzf result"))?;
-    Ok(Some((root.join(file), line)))
+    if matches!(action, Action::Anchors) {
+        let entry = fields
+            .next()
+            .and_then(|s| std::str::from_utf8(s).ok()?.parse::<usize>().ok())
+            .and_then(|i| anchors.entries().get(i))
+            .ok_or_else(|| io::Error::other("Invalid anchor"))?;
+        return Ok(Some(Choice::Anchor(entry.id.clone())));
+    }
+    Ok(Some(Choice::File(root.join(file), line)))
 }
 
 #[cfg(test)]

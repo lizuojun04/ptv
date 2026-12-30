@@ -10,7 +10,11 @@ use ratatui::widgets::Paragraph;
 pub(super) struct Pane {
     pub block: Option<Block>,
     grid: Grid,
-    top: usize,
+    pub(super) top: usize,
+    body: Rect,
+    back: Vec<usize>,
+    pub(super) forward: Vec<usize>,
+    marker: Option<(usize, std::time::Instant)>,
     page: usize,
     source_top: usize,
     left: u16,
@@ -18,6 +22,35 @@ pub(super) struct Pane {
     offsets: Vec<usize>,
 }
 impl Pane {
+    pub fn hints(&self) -> crate::page::Hints {
+        let mut hints = crate::page::Hints::default();
+        if let Some(block) = &self.block
+            && let Some(doc) = &block.borrow().document
+        {
+            hints.collect(doc, self.body, -(self.top as isize))
+        }
+        hints
+    }
+    pub fn expire(&mut self) -> bool {
+        self.marker
+            .take_if(|(_, t)| t.elapsed() >= std::time::Duration::from_millis(800))
+            .is_some()
+    }
+    pub fn jump(&mut self, id: &str) -> std::io::Result<()> {
+        let row = if id.is_empty() {
+            0
+        } else {
+            self.block
+                .as_ref()
+                .and_then(|b| b.borrow().document.as_ref()?.anchor_row(id))
+                .ok_or_else(|| std::io::Error::other(format!("Anchor not found: #{id}")))?
+        };
+        self.back.push(self.top);
+        self.forward.clear();
+        self.top = row.saturating_sub(self.page / 5);
+        self.marker = Some((row, std::time::Instant::now()));
+        Ok(())
+    }
     pub fn assets(&self) -> Vec<PathBuf> {
         self.block
             .as_ref()
@@ -43,6 +76,23 @@ impl Pane {
             if doc.table().is_some() {
                 return self.grid.key(doc, event);
             }
+        }
+        if !source
+            && (event.code == crossterm::event::KeyCode::Tab
+                || event.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(event.code, Char('o' | 'i')))
+        {
+            let (from, to) = if event.code == Char('o') {
+                (&mut self.back, &mut self.forward)
+            } else {
+                (&mut self.forward, &mut self.back)
+            };
+            if let Some(top) = from.pop() {
+                to.push(self.top);
+                self.top = top;
+                self.marker = None;
+            }
+            return true;
         }
         let top = if source || self.block.is_none() {
             &mut self.source_top
@@ -80,6 +130,7 @@ impl Pane {
         let graphic = !source && matches!(item.format(), Some(Format::Mermaid | Format::Svg));
         let body = content_area(f.area(), graphic);
         self.page = body.height as usize;
+        self.body = body;
         if body.is_empty() {
             return;
         }
@@ -118,6 +169,18 @@ impl Pane {
         }
         for d in doc.visible(rows) {
             d.paint(f, body, -(self.top as isize), images)
+        }
+        if let Some((row, _)) = self.marker
+            && body.x > 0
+        {
+            crate::page::paint_mark(
+                f.buffer_mut(),
+                Rect {
+                    x: body.x - 1,
+                    ..body
+                },
+                row as isize - self.top as isize,
+            );
         }
         if doc.height() == 0 {
             f.render_widget("No visible content · s source".fg(palette::TEAL), body)
@@ -187,6 +250,9 @@ impl Pane {
         if !source && let Some(block) = &self.block {
             let view = block.borrow();
             let doc = view.document.as_ref().unwrap();
+            if !doc.links(self.top..self.top + self.page).is_empty() {
+                help = "F links  s source  c copy"
+            }
             if let Some(t) = doc.table() {
                 let (row, col) = self.grid.position();
                 title.push_str(&format!(

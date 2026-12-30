@@ -3,6 +3,7 @@ mod edit;
 use crate::rich;
 pub use change::Change;
 pub use edit::{Edit, Insert};
+use pt_render::navigation::{Catalog, Kind};
 use std::{
     fs, io,
     ops::Range,
@@ -31,6 +32,7 @@ pub struct Block {
     pub line: usize,
 }
 pub struct Heading {
+    pub entry: usize,
     pub depth: usize,
     pub title: String,
     pub block: usize,
@@ -43,6 +45,7 @@ pub struct Doc {
     pub md: bool,
     pub media: bool,
     pub refs: String,
+    pub anchors: Catalog,
     candidates: std::cell::OnceCell<Vec<usize>>,
     pub stamp: Option<Stamp>,
 }
@@ -106,6 +109,7 @@ impl Doc {
             blocks: vec![],
             heads: vec![],
             refs: String::new(),
+            anchors: Catalog::default(),
             candidates: Default::default(),
         };
         doc.index();
@@ -143,14 +147,15 @@ impl Doc {
     }
     fn index(&mut self) {
         let src = &*self.text;
-        let (ranges, headings) = if self.md {
+        let ranges = if self.md {
             let index = pt_render::markdown::Index::new(src);
+            self.anchors = Catalog::markdown(src, &index);
             for def in index.references {
                 self.refs.push('\n');
                 self.refs.push_str(&src[def]);
                 self.refs.push('\n');
             }
-            (index.blocks, index.headings)
+            index.blocks
         } else {
             let mut ranges = Vec::new();
             let mut offset = 0;
@@ -158,7 +163,10 @@ impl Doc {
                 ranges.push(offset..offset + s.len());
                 offset += s.len()
             }
-            (ranges, Vec::new())
+            if pt_render::Format::from_path(&self.path) == Some(pt_render::Format::Html) {
+                self.anchors = Catalog::html(src);
+            }
+            ranges
         };
         // Markdown offsets need to include indentation but exclude the line ending.
         let mut at = 0;
@@ -202,10 +210,15 @@ impl Doc {
                 line: 1,
             })
         }
-        for (depth, title, pos) in headings {
+        for (entry, h) in self.anchors.entries().iter().enumerate() {
+            let Kind::Heading(depth) = h.kind else {
+                continue;
+            };
+            let (title, pos) = (&h.title, h.offset);
             self.heads.push(Heading {
+                entry,
                 depth,
-                title: rich::clean(&title),
+                title: rich::clean(title),
                 block: self.at_byte(pos),
             })
         }

@@ -185,8 +185,32 @@ impl Preview {
         self.error = None;
         true
     }
+    pub fn position(&self) -> (usize, usize) {
+        (self.index, self.pane.top)
+    }
+    pub fn restore_position(&mut self, (index, top): (usize, usize)) {
+        self.index = index.min(self.keys.len() - 1);
+        self.pane.top = top;
+    }
+    pub fn forward_empty(&self) -> bool {
+        !self.show_source && self.pane.block.is_some() && self.pane.forward.is_empty()
+    }
+    pub fn hints(&self) -> crate::page::Hints {
+        if self.show_source {
+            Default::default()
+        } else {
+            self.pane.hints()
+        }
+    }
+    pub fn fragment(&mut self, id: &str) -> std::io::Result<()> {
+        self.notice.clear();
+        self.pane.jump(id)
+    }
+    pub fn link_notice(&mut self, message: String) {
+        self.notice = message
+    }
     pub fn tick(&mut self) -> bool {
-        let copied = self.poll_copy();
+        let copied = self.poll_copy() | self.pane.expire();
         self.player.as_mut().is_some_and(|p| p.tick()) || copied
     }
     pub fn key(&mut self, event: KeyEvent) -> bool {

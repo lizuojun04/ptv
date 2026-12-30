@@ -51,6 +51,21 @@ impl App {
             return self.editor.as_mut().unwrap().key(k);
         }
         self.notice.clear();
+        if let Some(hints) = self.hints.take() {
+            self.hint_key(hints, k);
+            return Ok(());
+        }
+        if (key == Tab || key == Char('i') && k.modifiers.contains(Mods::CONTROL))
+            && self.preview.as_ref().is_some_and(Preview::forward_empty)
+            && !self.page().jumps.forward.is_empty()
+        {
+            self.travel(true);
+            return Ok(());
+        }
+        if self.preview.is_some() && key == Char('F') {
+            self.start_hints();
+            return Ok(());
+        }
         if let Some(v) = &mut self.preview {
             if key == Char('e') && k.modifiers.contains(Mods::CONTROL) {
                 self.preview = None;
@@ -123,6 +138,11 @@ impl App {
                     Char('f') => Some(Action::Files),
                     Char('b') => Some(Action::Buffers),
                     Char('l') => Some(Action::Text),
+                    Char('a') if self.doc().anchors.entries().is_empty() => {
+                        self.notice = "No anchors".into();
+                        None
+                    }
+                    Char('a') => Some(Action::Anchors),
                     _ => None,
                 };
                 return Ok(());
@@ -180,6 +200,14 @@ impl App {
             }
             _ => (),
         }
+        if matches!(self.focus, Focus::Page(_))
+            && self.page().visual_anchor.is_none()
+            && (key == Tab
+                || (k.modifiers.contains(Mods::CONTROL) && matches!(key, Char('i' | 'o'))))
+        {
+            self.travel(key != Char('o'));
+            return Ok(());
+        }
         if k.modifiers.contains(Mods::CONTROL) {
             match key {
                 Char('w') => self.prefix("^W"),
@@ -231,6 +259,7 @@ impl App {
         let h = self.page().rect.height.max(2) as isize;
         let selection = self.page().select.is_some();
         match key {
+            Char('F') if self.page().visual_anchor.is_none() => self.start_hints(),
             Char('v' | 'q') | Esc if self.page().visual_anchor.is_some() => {
                 self.page_mut().visual_anchor = None;
             }

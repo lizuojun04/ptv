@@ -15,12 +15,14 @@ struct Row {
 pub(super) struct Outline {
     pub visible: bool,
     pub idx: usize,
+    pub origin: Option<crate::page::Jump>,
     folded: HashSet<usize>,
     rows: Vec<Row>,
 }
 
 impl Outline {
     pub fn reset(&mut self) {
+        self.origin = None;
         self.folded.clear();
         self.rows.clear();
         self.idx = 0;
@@ -68,10 +70,10 @@ impl Outline {
         }
     }
 
-    fn reading_row(&mut self, doc: &Doc, block: usize) -> usize {
+    fn reading_row(&mut self, doc: &Doc, heading: usize) -> usize {
         self.populate(doc);
         self.rows
-            .partition_point(|r| doc.heads[r.heading].block <= block)
+            .partition_point(|r| r.heading <= heading)
             .saturating_sub(1)
     }
 
@@ -125,7 +127,9 @@ impl App {
     pub(super) fn track_heading(&mut self) {
         if self.outline.visible {
             let doc = &self.docs[&self.id()];
-            self.outline.idx = self.outline.reading_row(doc, self.page().current());
+            self.outline.idx = self
+                .outline
+                .reading_row(doc, self.page().current_heading(doc));
         }
     }
 
@@ -161,11 +165,7 @@ impl App {
                 }
             }
             Char('o' | 'p') | Enter | Tab => {
-                let target = head.block;
-                self.page_mut().jump(target);
-                if matches!(key, Char('o') | Enter) {
-                    self.focus(Focus::Page(self.win))
-                }
+                self.outline_jump(head.entry, matches!(key, Char('o') | Enter));
             }
             _ => (),
         }
@@ -173,10 +173,10 @@ impl App {
 
     pub(super) fn draw_outline(&mut self, f: &mut Frame) {
         let doc = &self.docs[&self.id()];
-        let block = self.page().current();
+        let heading = self.page().current_heading(doc);
         let focused = self.focus == Focus::Outline;
         let out = &mut self.outline;
-        let reading = out.reading_row(doc, block);
+        let reading = out.reading_row(doc, heading);
         if !focused {
             out.idx = reading;
         }

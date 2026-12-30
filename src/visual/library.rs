@@ -76,6 +76,7 @@ impl Library {
         let (tx, rx) = mpsc::channel();
         Self {
             renderer: Renderer::new(mode)
+                .with_footnote_returns()
                 .with_plugins(plugins)
                 .with_cell_size(CellSize::detect())
                 .with_preview_key("m"),

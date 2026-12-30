@@ -19,6 +19,7 @@ use std::{
 };
 mod blocks;
 mod input;
+mod navigation;
 mod outline;
 use outline::Outline;
 mod ui;
@@ -50,6 +51,8 @@ pub struct App {
     picker: Option<PathBuf>,
     prompt: Option<(Prompt, String)>,
     help: bool,
+    hints: Option<crate::page::Hints>,
+    browsers: Vec<std::process::Child>,
     pub notice: String,
     prefix: String,
     prepare_at: Option<Instant>,
@@ -116,6 +119,8 @@ impl App {
             action: None,
             exit: false,
             help: false,
+            hints: None,
+            browsers: vec![],
         })
     }
     fn page(&self) -> &Page {
@@ -142,6 +147,7 @@ impl App {
         &self.doc().path
     }
     pub fn resize_cells(&mut self) {
+        self.hints = None;
         if self.library.resize_cells() {
             for p in self.pages.values_mut() {
                 p.reset();
@@ -164,6 +170,7 @@ impl App {
         }
         self.focus = f;
         if f == Focus::Outline {
+            self.outline.origin = None;
             self.track_heading()
         }
     }
@@ -301,6 +308,7 @@ impl App {
             p.moved(id, old, &next)
         }
         if self.id() == id {
+            self.hints = None;
             self.outline.reset();
             if self.preview.is_some() {
                 match self.page().media(&next, &self.library.renderer) {
@@ -445,7 +453,11 @@ impl App {
         Ok(())
     }
     pub fn tick(&mut self) -> bool {
-        let mut redraw = self.library.poll() | self.changes() | self.tree.poll();
+        let mut redraw =
+            self.library.poll() | self.changes() | self.tree.poll() | self.poll_browser();
+        for p in self.pages.values_mut() {
+            redraw |= p.jumps.expire()
+        }
         if self.preview.as_mut().is_some_and(|v| v.tick()) {
             redraw = true
         }

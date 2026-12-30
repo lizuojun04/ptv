@@ -1,5 +1,6 @@
 mod embeds;
 mod insert;
+mod links;
 mod scroll;
 mod shortcuts;
 use super::*;

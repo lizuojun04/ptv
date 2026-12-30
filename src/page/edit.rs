@@ -17,10 +17,17 @@ impl Fragment {
     }
 
     fn prepare(&mut self, doc: &Doc, lib: &mut Library, width: usize) {
-        let raw = doc.text[self.bytes.clone()].trim_matches(['\r', '\n']);
         if self.width != width {
             self.width = width;
-            self.view = Some(render(doc, raw, width, lib));
+            let text = doc.text[self.bytes.clone()].trim_start_matches(['\r', '\n']);
+            let offset = self.bytes.end - text.len();
+            self.view = Some(render(
+                doc,
+                text.trim_end_matches(['\r', '\n']),
+                offset,
+                width,
+                lib,
+            ));
         }
         lib.fill(self.view.as_ref().unwrap(), doc.dir(), 0..usize::MAX);
     }

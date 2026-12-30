@@ -1175,7 +1175,7 @@ dependencies = [
 [[package]]
 name = "pt-data"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=f151dbd5e72adeb99df94a4b40322011786a11c1#f151dbd5e72adeb99df94a4b40322011786a11c1"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=f7e6b3add24c4314001ebe7b20304211026be4e3#f7e6b3add24c4314001ebe7b20304211026be4e3"
 dependencies = [
  "memchr",
  "pt-document",
@@ -1187,7 +1187,7 @@ dependencies = [
 [[package]]
 name = "pt-document"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=f151dbd5e72adeb99df94a4b40322011786a11c1#f151dbd5e72adeb99df94a4b40322011786a11c1"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=f7e6b3add24c4314001ebe7b20304211026be4e3#f7e6b3add24c4314001ebe7b20304211026be4e3"
 dependencies = [
  "pulldown-cmark",
 ]
@@ -1195,7 +1195,7 @@ dependencies = [
 [[package]]
 name = "pt-html"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=f151dbd5e72adeb99df94a4b40322011786a11c1#f151dbd5e72adeb99df94a4b40322011786a11c1"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=f7e6b3add24c4314001ebe7b20304211026be4e3#f7e6b3add24c4314001ebe7b20304211026be4e3"
 dependencies = [
  "pt-document",
  "scraper",
@@ -1204,7 +1204,7 @@ dependencies = [
 [[package]]
 name = "pt-markdown"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=f151dbd5e72adeb99df94a4b40322011786a11c1#f151dbd5e72adeb99df94a4b40322011786a11c1"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=f7e6b3add24c4314001ebe7b20304211026be4e3#f7e6b3add24c4314001ebe7b20304211026be4e3"
 dependencies = [
  "pt-document",
  "pulldown-cmark",
@@ -1213,7 +1213,7 @@ dependencies = [
 [[package]]
 name = "pt-render"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=f151dbd5e72adeb99df94a4b40322011786a11c1#f151dbd5e72adeb99df94a4b40322011786a11c1"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=f7e6b3add24c4314001ebe7b20304211026be4e3#f7e6b3add24c4314001ebe7b20304211026be4e3"
 dependencies = [
  "base64 0.22.1",
  "crossterm",

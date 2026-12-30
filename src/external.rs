@@ -11,6 +11,11 @@ pub enum Action {
     Files,
     Buffers,
     Text,
+    Anchors,
+}
+pub enum Choice {
+    File(PathBuf, usize),
+    Anchor(String),
 }
 pub mod picker;
 mod warm;
@@ -44,7 +49,8 @@ pub fn run<'a>(
     root: &Path,
     file: &Path,
     buffers: impl Iterator<Item = &'a Path>,
-) -> io::Result<Option<(PathBuf, usize)>> {
+    anchors: &pt_render::navigation::Catalog,
+) -> io::Result<Option<Choice>> {
     if matches!(action, Action::Editor) {
         let status = if let Some(status) = warm.take().and_then(|server| server.attach(file)) {
             status?
@@ -68,7 +74,7 @@ pub fn run<'a>(
             Err(io::Error::other(format!("Editor exited with {status}")))
         };
     }
-    picker::run(action, root, file, buffers)
+    picker::run(action, root, file, buffers, anchors)
 }
 pub fn yank(text: &str, tmux: bool) -> io::Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
