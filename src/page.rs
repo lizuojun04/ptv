@@ -431,11 +431,6 @@ impl Page {
         let margin = r.x - self.rect.x;
         let mut rail = selection::Rail {
             area: Rect::new(self.rect.x, r.y, margin, r.height),
-            mode: if margin < 2 && lib.renderer.mode() == Mode::Tmux {
-                Mode::Blocks
-            } else {
-                lib.renderer.mode()
-            },
             blocks: self.selected_blocks(),
             cursor: self.current(),
         };
@@ -493,7 +488,7 @@ impl Page {
             }
             if selected {
                 rail.area.height = measured.height;
-                rail.draw(f, i, y, h, images);
+                rail.draw(f, i, y, h);
             }
             block.paint(f, measured, y, images, assets);
             if block.has_media() && error.is_none() {

@@ -54,7 +54,7 @@ def benchmark(binary, count, outline, code=False):
             if outline:
                 press(b" o", b"OUTLINE")
                 press(b"\x1bh", b"READ")
-            cursor = "⊙".encode()
+            cursor = "".encode()
             for name, move, marker, reset, after in [
                 ("i", b"i", b"BLOCK", b"q", b"READ"),
                 ("j", b"j", cursor, b"gg", cursor),
