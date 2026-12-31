@@ -1175,7 +1175,7 @@ dependencies = [
 [[package]]
 name = "pt-data"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=a93cd484d57e9b27720f45eca9d29fe5e92179e6#a93cd484d57e9b27720f45eca9d29fe5e92179e6"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=b4e84fdfe2404da64bac052551222152e2206f08#b4e84fdfe2404da64bac052551222152e2206f08"
 dependencies = [
  "memchr",
  "pt-document",
@@ -1187,7 +1187,7 @@ dependencies = [
 [[package]]
 name = "pt-document"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=a93cd484d57e9b27720f45eca9d29fe5e92179e6#a93cd484d57e9b27720f45eca9d29fe5e92179e6"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=b4e84fdfe2404da64bac052551222152e2206f08#b4e84fdfe2404da64bac052551222152e2206f08"
 dependencies = [
  "pulldown-cmark",
 ]
@@ -1195,7 +1195,7 @@ dependencies = [
 [[package]]
 name = "pt-html"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=a93cd484d57e9b27720f45eca9d29fe5e92179e6#a93cd484d57e9b27720f45eca9d29fe5e92179e6"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=b4e84fdfe2404da64bac052551222152e2206f08#b4e84fdfe2404da64bac052551222152e2206f08"
 dependencies = [
  "pt-document",
  "scraper",
@@ -1204,16 +1204,21 @@ dependencies = [
 [[package]]
 name = "pt-markdown"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=a93cd484d57e9b27720f45eca9d29fe5e92179e6#a93cd484d57e9b27720f45eca9d29fe5e92179e6"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=b4e84fdfe2404da64bac052551222152e2206f08#b4e84fdfe2404da64bac052551222152e2206f08"
 dependencies = [
  "pt-document",
  "pulldown-cmark",
 ]
 
 [[package]]
+name = "pt-reader"
+version = "0.1.0"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=b4e84fdfe2404da64bac052551222152e2206f08#b4e84fdfe2404da64bac052551222152e2206f08"
+
+[[package]]
 name = "pt-render"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=a93cd484d57e9b27720f45eca9d29fe5e92179e6#a93cd484d57e9b27720f45eca9d29fe5e92179e6"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=b4e84fdfe2404da64bac052551222152e2206f08#b4e84fdfe2404da64bac052551222152e2206f08"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
@@ -1247,6 +1252,7 @@ dependencies = [
  "inotify",
  "lru",
  "percent-encoding",
+ "pt-reader",
  "pt-render",
  "ratatui",
  "rmpv",

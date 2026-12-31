@@ -73,6 +73,15 @@ def benchmark(binary, count, outline, code=False):
                 print(f"{binary} outline={outline} key={name} n={count} "
                       f"median={statistics.median(samples):.3f}ms p95={samples[int(count*.95)]:.3f}ms",
                       flush=True)
+            # Once the cursor reaches the margin its glyph stays put. The
+            # terminal's end-of-frame sequence still arrives after each key.
+            press(b"v", b"VISUAL")
+            for name, move in [("extend", b"j"), ("reverse", b"k")]:
+                samples = [press(move, b"") for _ in range(count + 20)]
+                samples = sorted(samples[20:])
+                print(f"{binary} outline={outline} visual={name} n={count} "
+                      f"median={statistics.median(samples):.3f}ms p95={samples[int(count*.95)]:.3f}ms",
+                      flush=True)
         finally:
             os.write(master, b"Q")
             proc.wait(timeout=5)

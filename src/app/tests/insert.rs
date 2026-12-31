@@ -16,7 +16,7 @@ fn blank_lines_belong_to_exactly_one_editor_and_survive_copy_delete_undo() {
         &*a.doc().text,
         "\nA\n\n\n\n\n\nB\n\n\n\n\nB\n\n\n\n\nC\n\n\n"
     );
-    assert_eq!(a.page().current(), 2);
+    assert_eq!(a.page().reader.current(), 2);
     keys(&mut a, "d");
     assert_eq!(&*a.doc().text, text);
     keys(&mut a, "kvky");
@@ -65,21 +65,21 @@ fn draft_between_blocks_is_immediately_editable_and_cancel_does_not_write() {
     assert_eq!(a.edit_span.as_ref().unwrap().blocks, 1..1);
     keys(&mut a, "   jkq");
     wait(&mut a, |a, _| !a.editing());
-    assert_eq!(a.page().select, Some(0));
+    assert_eq!(a.page().reader.cursor(), Some(0));
     keys(&mut a, "jOdiscardjk:q!");
     key(&mut a, Enter, Mods::NONE);
     wait(&mut a, |a, _| !a.editing());
-    assert_eq!(a.page().select, Some(1));
+    assert_eq!(a.page().reader.cursor(), Some(1));
     assert_eq!(stamp(&a.doc().path), before);
     keys(&mut a, "Onewjkq");
     wait(&mut a, |a, _| !a.editing());
     assert_eq!(&*a.doc().text, "LeftSide\n\nnew\n\nRightSide\n");
-    assert_eq!(a.page().select, Some(1));
+    assert_eq!(a.page().reader.cursor(), Some(1));
     keys(&mut a, "u");
     assert_eq!(&*a.doc().text, "LeftSide\n\nRightSide\n");
-    assert_eq!(a.page().select, Some(1));
+    assert_eq!(a.page().reader.cursor(), Some(1));
     keys(&mut a, "r");
-    assert_eq!(a.doc().raw(a.page().current()), "new");
+    assert_eq!(a.doc().raw(a.page().reader.current()), "new");
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn draft_write_stays_in_place_then_resplits_and_rebases() {
         "Preface\n\nFirstPart\n\n# NewHead\n\nNewBodyEnd\n\nLastPart"
     );
     assert_eq!(a.doc().heads[0].block, 2);
-    assert_eq!(a.page().select, Some(2));
+    assert_eq!(a.page().reader.cursor(), Some(2));
     keys(&mut a, "uu");
     assert_eq!(&*a.doc().text, "Preface\n\nFirstPart\n\nLastPart");
 }
@@ -135,7 +135,7 @@ fn writing_a_merged_list_keeps_both_sides_visible() {
     keys(&mut a, "q");
     wait(&mut a, |a, _| !a.editing());
     assert_eq!(
-        a.doc().raw(a.page().current()),
+        a.doc().raw(a.page().reader.current()),
         "- Front\n\n- Original\n\n- Added"
     );
 }
@@ -150,11 +150,11 @@ fn bottom_draft_always_has_room_and_new_list_item_can_merge() {
         let page = a.page();
         assert!(page.edit_rect.bottom() <= page.rect.bottom());
         assert_eq!(page.edit_rect.height, 7.min(page.rect.height));
-        assert_eq!(page.select, Some(32));
+        assert_eq!(page.reader.cursor(), Some(32));
     }
     keys(&mut a, "- Secondjkq");
     wait(&mut a, |a, _| !a.editing());
-    assert_eq!(a.page().select, Some(32));
+    assert_eq!(a.page().reader.cursor(), Some(32));
     assert_eq!(a.doc().raw(32), "- First\n\n- Second");
     keys(&mut a, "u");
     assert_eq!(a.doc().raw(32), "- First");

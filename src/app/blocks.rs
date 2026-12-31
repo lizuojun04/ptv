@@ -32,31 +32,30 @@ impl App {
         if matches!(step, Step::New) {
             history.redo.clear();
         }
-        let index = self.doc().block_at_or_after(edit.after);
+        let index = self.doc().blocks.at_or_after(edit.after);
         match step {
             Step::Undo => history.redo.push(edit.inverse()),
             Step::New | Step::Redo => history.undo.push(edit.inverse()),
         }
         self.histories.insert(id, history);
         if !self.editing() {
-            self.page_mut().select = Some(index);
+            self.page_mut().reader.focus(index);
         }
         Ok(())
     }
 
     pub(super) fn block_key(&mut self, key: char) -> io::Result<()> {
         let id = self.id();
-        let blocks = self.page().selected_blocks();
+        let blocks = self.page().reader.selected();
         let doc = &self.docs[&id];
         let (edit, step) = match key {
             'y' | 'd' => {
-                let text = doc.text[doc.block_span(&blocks)].to_owned();
+                let text = doc.text[doc.blocks.span(&doc.text, &blocks)].to_owned();
                 if text.is_empty() {
                     return Ok(());
                 }
                 if key == 'y' {
-                    self.page_mut().select = Some(blocks.start);
-                    self.page_mut().visual_anchor = None;
+                    self.page_mut().reader.focus(blocks.start);
                     self.copy(&text);
                     self.block_register = Some(text);
                     return Ok(());
@@ -96,7 +95,7 @@ impl App {
             }
             _ => unreachable!(),
         };
-        self.page_mut().visual_anchor = None;
+        self.page_mut().reader.collapse();
         self.written(Some(edit), step)
     }
 }

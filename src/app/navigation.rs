@@ -171,7 +171,7 @@ impl App {
         let destination = match loc {
             Location::Entry(i) => page.locate(doc, i, &mut self.library),
             Location::Line(line) => Anchor {
-                block: doc.at_line(line),
+                block: doc.blocks.at_line(line),
                 row: 0,
             },
         };

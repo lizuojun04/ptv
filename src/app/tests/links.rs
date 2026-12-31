@@ -36,7 +36,7 @@ fn follow_visible_links_and_return_across_files_and_window_histories() {
     assert_eq!(a.docs.len(), 1);
     assert!(a.page().jumps.back.is_empty());
     keys(&mut a, "jki");
-    let chosen = a.page().select;
+    let chosen = a.page().reader.cursor();
     keys(&mut a, "Fa");
     assert_ne!(a.id(), old);
     assert!(
@@ -47,7 +47,7 @@ fn follow_visible_links_and_return_across_files_and_window_histories() {
     assert_eq!(a.docs.len(), 2);
     back(&mut a);
     assert_eq!(a.id(), old);
-    assert_eq!(a.page().select, chosen);
+    assert_eq!(a.page().reader.cursor(), chosen);
     key(&mut a, Tab, Mods::NONE);
     assert_ne!(a.id(), old);
     back(&mut a);
@@ -90,11 +90,11 @@ fn anchors_in_html_outline_and_return_to_exact_reference() {
     assert_eq!(a.focus, Focus::Page(a.win));
     keys(&mut a, " o");
     assert!(screen(&mut a).contains("Second[1]"));
-    let prev = a.page().pos;
+    let prev = a.page().reader.top;
     keys(&mut a, "Fa");
     assert!(screen(&mut a).contains("[1] My note ↩"));
     keys(&mut a, "Fa");
-    assert!(a.page().pos == prev);
+    assert!(a.page().reader.top == prev);
     assert!(screen(&mut a).contains("Second[1]"));
 }
 
@@ -122,7 +122,7 @@ fn many_links_do_not_change_geometry_and_visual_ignores_f() {
     keys(&mut a, "a");
     assert!(marked(&mut a).contains("Key27"));
     back(&mut a);
-    assert_eq!(a.page().pos.block, 0);
+    assert_eq!(a.page().reader.top.block, 0);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn update_reindexes_targets_and_preserves_jump_origins() {
     fs::write(t.path().join("a.md"), s).unwrap();
     a.refresh();
     back(&mut a);
-    assert_eq!(a.page().pos.block, 1);
+    assert_eq!(a.page().reader.top.block, 1);
     keys(&mut a, "Fa");
     assert!(marked(&mut a).contains("New"));
     keys(&mut a, " fa");
@@ -182,11 +182,11 @@ fn preview_cross_file_jumps_and_broken_links_are_reversible() {
     keys(&mut app, "mFa");
     assert!(!app.previewing());
     assert!(screen(&mut app).contains("Heading"));
-    let page = app.page().pos;
+    let page = app.page().reader.top;
     for k in ["Fa", "Fs", "Fd"] {
         keys(&mut app, k);
         assert!(!app.notice.is_empty());
-        assert!(app.page().pos == page);
+        assert!(app.page().reader.top == page);
         assert_eq!(app.page().jumps.back.len(), 1);
     }
     back(&mut app);
@@ -204,13 +204,13 @@ fn outline_previews_do_not_displace_the_original_return_point() {
         "text\n\n".repeat(40)
     ));
     keys(&mut a, "jj oj");
-    let prev = a.page().pos;
+    let prev = a.page().reader.top;
     key(&mut a, Tab, Mods::NONE);
     assert_eq!(a.page().current_heading(a.doc()), 1);
     keys(&mut a, "jo");
     assert_eq!(a.page().current_heading(a.doc()), 2);
     back(&mut a);
-    assert!(prev == a.page().pos);
+    assert!(prev == a.page().reader.top);
 }
 
 #[test]
@@ -227,5 +227,5 @@ fn prompts_only_cover_visible_links_even_after_horizontal_reflow() {
     keys(&mut a, "15jFa");
     assert!(marked(&mut a).contains("End"));
     back(&mut a);
-    assert_eq!((a.page().pos.block, a.page().pos.row), (7, 1));
+    assert_eq!((a.page().reader.top.block, a.page().reader.top.row), (7, 1));
 }

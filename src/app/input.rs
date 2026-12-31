@@ -6,21 +6,14 @@ impl App {
         self.since = Instant::now()
     }
     pub(super) fn select(&mut self, n: isize) {
-        let i = self
-            .page()
-            .current()
-            .saturating_add_signed(n)
-            .min(self.doc().blocks.len() - 1);
-        let doc = &self.docs[&self.id()];
-        self.pages
-            .get_mut(&self.win)
-            .unwrap()
-            .select_block(i, doc, &mut self.library)
+        self.selection_before = Some(self.page().reader);
+        let count = self.doc().blocks.len();
+        self.page_mut().reader.step(n, count)
     }
     fn scroll(&mut self, n: isize) {
         let doc = &self.docs[&self.id()];
         let p = self.pages.get_mut(&self.win).unwrap();
-        p.scroll(n, doc, &mut self.library);
+        p.viewport(doc, &mut self.library).scroll(n);
     }
     fn toggle_tree(&mut self) -> io::Result<()> {
         self.tree.visible = !self.tree.visible;
@@ -46,6 +39,7 @@ impl App {
         }
     }
     pub fn key(&mut self, k: KeyEvent) -> io::Result<()> {
+        self.selection_before = None;
         let key = k.code;
         if self.editing() {
             return self.editor.as_mut().unwrap().key(k);
@@ -184,7 +178,7 @@ impl App {
             }
             "z" if key == Char('z') => {
                 let p = self.pages.get_mut(&self.win).unwrap();
-                p.center_selection(&self.docs[&p.id], &mut self.library);
+                p.viewport(&self.docs[&p.id], &mut self.library).center();
                 return Ok(());
             }
             "g" if key == Char('g') => {
@@ -192,8 +186,8 @@ impl App {
                     Focus::Tree => self.tree.step(isize::MIN),
                     Focus::Outline => self.outline.idx = 0,
                     _ => {
-                        let i = self.doc().at_line(n as usize);
-                        self.page_mut().jump(i)
+                        let i = self.doc().blocks.at_line(n as usize);
+                        self.page_mut().reader.jump(i)
                     }
                 }
                 return Ok(());
@@ -201,7 +195,7 @@ impl App {
             _ => (),
         }
         if matches!(self.focus, Focus::Page(_))
-            && self.page().visual_anchor.is_none()
+            && self.page().reader.origin().is_none()
             && (key == Tab
                 || (k.modifiers.contains(Mods::CONTROL) && matches!(key, Char('i' | 'o'))))
         {
@@ -216,7 +210,8 @@ impl App {
                 }
                 Char('c') => self.exit = true,
                 Char('r')
-                    if matches!(self.focus, Focus::Page(_)) && self.page().select.is_some() =>
+                    if matches!(self.focus, Focus::Page(_))
+                        && self.page().reader.cursor().is_some() =>
                 {
                     self.block_key('r')?
                 }
@@ -243,7 +238,7 @@ impl App {
             Char(c @ ('d' | 'y' | 'p' | 'u' | 'r'))
                 if k.modifiers.is_empty()
                     && matches!(self.focus, Focus::Page(_))
-                    && self.page().select.is_some() =>
+                    && self.page().reader.cursor().is_some() =>
             {
                 self.block_key(c)?
             }
@@ -257,19 +252,21 @@ impl App {
     }
     fn page_key(&mut self, key: KeyCode, n: isize, count: usize) -> io::Result<()> {
         let h = self.page().rect.height.max(2) as isize;
-        let selection = self.page().select.is_some();
+        let selection = self.page().reader.cursor().is_some();
         match key {
-            Char('F') if self.page().visual_anchor.is_none() => self.start_hints(),
-            Char('v' | 'q') | Esc if self.page().visual_anchor.is_some() => {
-                self.page_mut().visual_anchor = None;
+            Char('F') if self.page().reader.origin().is_none() => self.start_hints(),
+            Char('v' | 'q') | Esc if self.page().reader.origin().is_some() => {
+                self.page_mut().reader.collapse();
             }
             Char('v') if self.doc().md => {
                 if !selection {
-                    self.select(0);
+                    let page = self.pages.get_mut(&self.win).unwrap();
+                    page.viewport(&self.docs[&page.id], &mut self.library)
+                        .select_first();
                 }
-                self.page_mut().visual_anchor = self.page().select;
+                self.page_mut().reader.start_visual();
             }
-            Char('q') | Esc if selection => self.page_mut().select = None,
+            Char('q') | Esc if selection => self.page_mut().reader.read(),
             Char('q') => self.close_win(),
             Char('z') if selection => self.prefix("z"),
             Char('j') | Down if selection => self.select(n),
@@ -281,19 +278,19 @@ impl App {
             Char('b') | PageUp => self.scroll(-n * h),
             Char('f') | PageDown => self.scroll(n * h),
             Char('G') if count != 0 => {
-                let i = self.doc().at_line(count);
-                self.page_mut().jump(i)
+                let i = self.doc().blocks.at_line(count);
+                self.page_mut().reader.jump(i)
             }
             Char('G') => {
                 let p = self.pages.get_mut(&self.win).unwrap();
                 let doc = &self.docs[&p.id];
                 if selection {
-                    p.select_block(doc.blocks.len() - 1, doc, &mut self.library)
+                    p.reader.select_to(doc.blocks.len() - 1)
                 } else {
-                    p.end(doc, &mut self.library)
+                    p.viewport(doc, &mut self.library).end()
                 }
             }
-            Char('i' | 'o' | 'O') if self.page().visual_anchor.is_some() => {
+            Char('i' | 'o' | 'O') if self.page().reader.origin().is_some() => {
                 self.notice = "v to return to one block · i edit · o/O insert".into()
             }
             Char(c @ ('o' | 'O')) if selection && self.doc().md => {

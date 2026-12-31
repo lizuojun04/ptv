@@ -90,3 +90,40 @@ impl EditSpan {
         self.prefix().map_or(0, |r| r.height() as isize + 1)
     }
 }
+
+impl super::Page {
+    pub(super) fn edit_start(
+        &mut self,
+        span: &EditSpan,
+        doc: &Doc,
+        lib: &mut Library,
+    ) -> super::Anchor {
+        use super::Anchor;
+        let n = doc.blocks.len();
+        let selected = span.blocks.start;
+        let room = (self.rect.height - self.grid_area(0, span.lines).height) as isize;
+        self.viewport(doc, lib).clamp_top();
+        let before = self.viewport(doc, lib).row_of(selected);
+        if selected == n && before + 1 > room {
+            let rows = super::entry(&mut self.cache, self.width, doc, n - 1, lib)
+                .borrow()
+                .height();
+            self.reader.top = Anchor {
+                block: n - 1,
+                row: rows - 1,
+            };
+            self.viewport(doc, lib).pan((2 - room).min(0));
+        } else if selected < self.reader.top.block || before + span.lead() > room {
+            self.reader.top = Anchor {
+                block: selected,
+                row: 0,
+            };
+            self.viewport(doc, lib).pan((span.lead() - room).min(0));
+        }
+        if selected == n && room < 2 {
+            Anchor { block: n, row: 0 }
+        } else {
+            self.reader.top
+        }
+    }
+}

@@ -3,7 +3,7 @@ use super::*;
 fn check(a: &App, text: &str, current: usize) {
     assert_eq!(&*a.doc().text, text);
     assert_eq!(fs::read_to_string(&a.doc().path).unwrap(), text);
-    assert_eq!(a.page().select, Some(current));
+    assert_eq!(a.page().reader.cursor(), Some(current));
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn another_split_can_undo_but_an_external_change_cannot_be_undone() {
     keys(&mut a, "iu");
     check(&a, "# title\n\nold", 0);
     assert_eq!(a.win, 1);
-    assert_eq!(a.pages[&2].current(), 1);
+    assert_eq!(a.pages[&2].reader.current(), 1);
     assert_eq!(screen(&mut a).matches("old").count(), 2);
     let path = a.doc().path.clone();
     fs::write(&path, "agent").unwrap();
@@ -109,15 +109,15 @@ fn outline_tab_keeps_focus_and_block_selection_in_the_active_pane() {
     keys(&mut a, "vi oj");
     key(&mut a, Tab, Mods::NONE);
     assert_eq!(a.focus, Focus::Outline);
-    assert_eq!(a.page().select, Some(2));
-    assert_eq!(a.pages[&1].current(), 0);
+    assert_eq!(a.page().reader.cursor(), Some(2));
+    assert_eq!(a.pages[&1].reader.current(), 0);
     keys(&mut a, "j");
     key(&mut a, Tab, Mods::NONE);
     assert_eq!(a.focus, Focus::Outline);
-    assert_eq!(a.page().select, Some(3));
+    assert_eq!(a.page().reader.cursor(), Some(3));
     keys(&mut a, "ko");
     assert_eq!(a.focus, Focus::Page(2));
-    assert_eq!(a.page().select, Some(2));
+    assert_eq!(a.page().reader.cursor(), Some(2));
 }
 
 #[test]
@@ -247,9 +247,9 @@ fn entering_selection_does_not_rewind_a_partial_block_or_a_spacer() {
     keys(&mut a, "j");
     for (action, index, y) in [("i", 0, 0), ("qjjv", 1, 1)] {
         keys(&mut a, action);
-        assert_eq!(a.page().select, Some(index));
-        assert_eq!(a.page().pos.block, 0);
-        assert_eq!(a.page().pos.row, 1 + 2 * index);
+        assert_eq!(a.page().reader.cursor(), Some(index));
+        assert_eq!(a.page().reader.top.block, 0);
+        assert_eq!(a.page().reader.top.row, 1 + 2 * index);
         let b = draw(&mut a, 118, 24);
         assert_eq!(rail(&b, a.page().rect)[y], "");
         assert_eq!(
@@ -264,10 +264,10 @@ fn block_cursor_skips_spacers_and_stays_visible_inside_a_tall_block() {
     let (_dir, mut a) = setup(&"row\n\n".repeat(30));
     keys(&mut a, "i");
     key(&mut a, Char('d'), Mods::CONTROL);
-    assert_eq!(a.page().select, Some(11));
+    assert_eq!(a.page().reader.cursor(), Some(11));
     assert!(screen(&mut a).contains(" row"));
     key(&mut a, Char('u'), Mods::CONTROL);
-    assert_eq!(a.page().select, Some(5));
+    assert_eq!(a.page().reader.cursor(), Some(5));
 
     let (_dir, mut a) = setup(&"row  \n".repeat(30));
     keys(&mut a, "i");
@@ -283,20 +283,20 @@ fn read_v_starts_visual_at_the_current_block_without_opening_an_editor() {
     let (_dir, mut a) = setup("first\n\nsecond\n\nthird\n\nlast");
     assert!(screen(&mut a).contains("v visual"));
     keys(&mut a, "2jv");
-    assert_eq!(a.page().visual_anchor, Some(1));
-    assert_eq!(a.page().selected_blocks(), 1..2);
+    assert_eq!(a.page().reader.origin(), Some(1));
+    assert_eq!(a.page().reader.selected(), 1..2);
     assert!(screen(&mut a).contains("VISUAL · 1"));
     assert!(a.prepare_at.is_none() && a.editor.is_none());
     keys(&mut a, "2j");
-    assert_eq!(a.page().selected_blocks(), 1..4);
+    assert_eq!(a.page().reader.selected(), 1..4);
     keys(&mut a, "k");
-    assert_eq!(a.page().selected_blocks(), 1..3);
+    assert_eq!(a.page().reader.selected(), 1..3);
     key(&mut a, Esc, Mods::NONE);
-    assert_eq!(a.page().visual_anchor, None);
-    assert_eq!(a.page().select, Some(2));
+    assert_eq!(a.page().reader.origin(), None);
+    assert_eq!(a.page().reader.cursor(), Some(2));
     key(&mut a, Esc, Mods::NONE);
     assert!(screen(&mut a).contains("READ"));
-    assert_eq!(a.page().pos.block, 0);
+    assert_eq!(a.page().reader.top.block, 0);
     keys(&mut a, "2jvky");
     assert_eq!(a.block_register.as_deref(), Some("first\n\nsecond"));
 }
@@ -305,7 +305,7 @@ fn read_v_starts_visual_at_the_current_block_without_opening_an_editor() {
 fn visual_selection_tracks_cursor_in_both_directions_and_cancels_in_stages() {
     let (_dir, mut a) = setup("first\n\nsecond\n\nthird\n\nlast");
     keys(&mut a, "iv2j");
-    assert_eq!(a.page().selected_blocks(), 1..4);
+    assert_eq!(a.page().reader.selected(), 1..4);
     let rendered = screen(&mut a);
     assert!(rendered.contains("VISUAL · 3"), "{rendered}");
     assert_eq!(rendered.matches('').count(), 1);
@@ -315,20 +315,20 @@ fn visual_selection_tracks_cursor_in_both_directions_and_cancels_in_stages() {
         assert_eq!(buf[(2, a.page().rect.y + y as u16)].bg, Color::Reset);
     }
     keys(&mut a, "kgg");
-    assert_eq!(a.page().selected_blocks(), 0..2);
+    assert_eq!(a.page().reader.selected(), 0..2);
     assert!(screen(&mut a).contains(" first"));
     keys(&mut a, "v");
-    assert_eq!(a.page().visual_anchor, None);
-    assert_eq!(a.page().select, Some(0));
+    assert_eq!(a.page().reader.origin(), None);
+    assert_eq!(a.page().reader.cursor(), Some(0));
     assert!(screen(&mut a).contains(" first"));
     keys(&mut a, "vGq");
-    assert_eq!(a.page().selected_blocks(), 3..4);
+    assert_eq!(a.page().reader.selected(), 3..4);
     keys(&mut a, "vgg");
     key(&mut a, Esc, Mods::NONE);
-    assert!(a.page().visual_anchor.is_none());
-    assert_eq!(a.page().select, Some(0));
+    assert!(a.page().reader.origin().is_none());
+    assert_eq!(a.page().reader.cursor(), Some(0));
     key(&mut a, Esc, Mods::NONE);
-    assert!(a.page().select.is_none());
+    assert!(a.page().reader.cursor().is_none());
 }
 
 #[test]
@@ -338,18 +338,18 @@ fn visual_yank_reverse_preserves_raw_markdown_and_pastes_below_range() {
     let (_dir, mut a) = setup(&text);
     keys(&mut a, "ivky");
     check(&a, &text, 1);
-    assert!(a.page().visual_anchor.is_none());
+    assert!(a.page().reader.origin().is_none());
     assert_eq!(a.block_register.as_deref(), Some(middle));
     keys(&mut a, "Gvkp");
     let new = format!("{text}\r\n{middle}\r\n");
     check(&a, &new, 4);
-    assert!(a.page().visual_anchor.is_none());
+    assert!(a.page().reader.origin().is_none());
     keys(&mut a, "vju");
     check(&a, &text, 3);
-    assert!(a.page().visual_anchor.is_none());
+    assert!(a.page().reader.origin().is_none());
     keys(&mut a, "vr");
     check(&a, &new, 4);
-    assert!(a.page().visual_anchor.is_none());
+    assert!(a.page().reader.origin().is_none());
 }
 
 #[test]
@@ -362,7 +362,7 @@ fn visual_delete_and_restore_middle_last_and_whole_document() {
         a.block_register.as_deref(),
         Some("# A\n\n- item\n- next\n\n## B")
     );
-    assert!(a.page().visual_anchor.is_none());
+    assert!(a.page().reader.origin().is_none());
     keys(&mut a, "u");
     check(&a, text, 1);
     keys(&mut a, "r");
@@ -387,18 +387,18 @@ fn visual_selection_is_per_pane_and_follows_external_insertions() {
     keys(&mut a, "ivj");
     key(&mut a, Char('w'), Mods::CONTROL);
     keys(&mut a, "v");
-    assert!(a.page().visual_anchor.is_none());
+    assert!(a.page().reader.origin().is_none());
     fs::write(&a.doc().path, "new\n\none\n\ntwo\n\nthree\n\nfour").unwrap();
     a.refresh();
     key(&mut a, Char('l'), Mods::ALT);
-    assert_eq!(a.page().selected_blocks(), 2..4);
+    assert_eq!(a.page().reader.selected(), 2..4);
     keys(&mut a, "y");
     assert_eq!(a.block_register.as_deref(), Some("two\n\nthree"));
     keys(&mut a, "vG");
     let other = dir.path().join("next.md");
     fs::write(&other, "other").unwrap();
     a.open(&other, 0).unwrap();
-    assert!(a.page().visual_anchor.is_none());
+    assert!(a.page().reader.origin().is_none());
     keys(&mut a, "ip");
     check(&a, "other\n\ntwo\n\nthree", 1);
 }

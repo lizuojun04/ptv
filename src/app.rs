@@ -57,6 +57,7 @@ pub struct App {
     prefix: String,
     prepare_at: Option<Instant>,
     pub grid_dirty: bool,
+    selection_before: Option<pt_reader::Reader>,
     since: Instant,
     repeat: usize,
     watch: Watch,
@@ -113,6 +114,7 @@ impl App {
             prefix: String::new(),
             prepare_at: None,
             grid_dirty: false,
+            selection_before: None,
             since: Instant::now(),
             repeat: 0,
             watch: Watch::new(),
@@ -206,8 +208,8 @@ impl App {
             }
         }
         if line > 0 {
-            let i = self.doc().at_line(line);
-            self.page_mut().jump(i)
+            let i = self.doc().blocks.at_line(line);
+            self.page_mut().reader.jump(i)
         }
         Ok(())
     }
@@ -394,9 +396,10 @@ impl App {
         if let Some(change) = self.editor.as_ref().and_then(|e| e.change()) {
             let doc = self.doc();
             let range = change.rebase(&doc.text);
-            let anchor = range
-                .as_ref()
-                .map_or_else(|| self.page().current(), |r| doc.block_at_or_after(r.start));
+            let anchor = range.as_ref().map_or_else(
+                || self.page().reader.current(),
+                |r| doc.blocks.at_or_after(r.start),
+            );
             let span = if let Some(side) = change.insert {
                 let slot = anchor + usize::from(side == Insert::Below);
                 let blocks = if doc.blocks[anchor].bytes.is_empty() {
@@ -410,7 +413,7 @@ impl App {
             } else {
                 EditSpan::plain(anchor..anchor + 1, change.source().split('\n').count())
             };
-            self.page_mut().select = Some(anchor);
+            self.page_mut().reader.focus(anchor);
             self.edit_span = Some(span);
         }
     }
@@ -422,7 +425,7 @@ impl App {
     }
     fn open_editor(&mut self, preload: bool, insert: Option<Insert>) -> io::Result<()> {
         let doc = self.doc();
-        let idx = self.page().current();
+        let idx = self.page().reader.current();
         let change = match insert {
             Some(side) => Change::draft(doc, idx, side),
             None => Change::new(doc, idx),
@@ -463,7 +466,7 @@ impl App {
         }
         if self.prepare_at.is_some_and(|at| Instant::now() >= at) {
             self.prepare_at = None;
-            if self.page().select.is_some() && !self.editing() {
+            if self.page().reader.cursor().is_some() && !self.editing() {
                 // Explicit opens report a missing editor or a small pane.
                 let _ = self.open_editor(true, None);
             }
@@ -481,11 +484,11 @@ impl App {
                     Update::Paint => self.grid_dirty = true,
                     Update::Read => {
                         if !self.editing() {
-                            self.page_mut().select = None;
+                            self.page_mut().reader.read();
                         }
                     }
                     Update::Action(s) => {
-                        self.page_mut().select = None;
+                        self.page_mut().reader.read();
                         if s == "editor" {
                             self.action = Some(Action::Editor)
                         } else if let Some(c) = s.chars().next() {
@@ -511,6 +514,9 @@ impl App {
                     }
                 }
             }
+        }
+        if redraw {
+            self.selection_before = None;
         }
         redraw
     }

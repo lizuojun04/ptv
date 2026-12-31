@@ -10,7 +10,7 @@ impl Change {
     pub fn new(doc: &Doc, idx: usize) -> Self {
         Self {
             base: doc.text.clone(),
-            range: doc.block_span(&(idx..idx + 1)),
+            range: doc.blocks.span(&doc.text, &(idx..idx + 1)),
             insert: None,
             path: doc.path.clone(),
         }

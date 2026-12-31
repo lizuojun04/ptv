@@ -88,28 +88,28 @@ fn scroll_selection_tabs_focus_and_window_picker() {
             .collect::<String>(),
     );
     keys(&mut a, "j");
-    assert_eq!(a.page().pos.row, 1);
+    assert_eq!(a.page().reader.top.row, 1);
     keys(&mut a, "k");
-    assert_eq!(a.page().pos.row, 0);
+    assert_eq!(a.page().reader.top.row, 0);
     keys(&mut a, "d");
-    assert_eq!(a.page().pos.block, 5);
+    assert_eq!(a.page().reader.top.block, 5);
     keys(&mut a, "u");
-    assert_eq!(a.page().pos.block, 0);
+    assert_eq!(a.page().reader.top.block, 0);
     keys(&mut a, "f");
-    assert_eq!(a.page().pos.block, 11);
+    assert_eq!(a.page().reader.top.block, 11);
     keys(&mut a, "b");
-    assert_eq!(a.page().pos.block, 0);
+    assert_eq!(a.page().reader.top.block, 0);
     keys(&mut a, "iggj");
-    assert_eq!(a.page().select, Some(1));
+    assert_eq!(a.page().reader.cursor(), Some(1));
     keys(&mut a, "k");
-    assert_eq!(a.page().select, Some(0));
+    assert_eq!(a.page().reader.cursor(), Some(0));
     keys(&mut a, "jk");
-    assert_eq!(a.page().select, Some(0));
+    assert_eq!(a.page().reader.cursor(), Some(0));
     keys(&mut a, "q");
-    assert_eq!(a.page().select, None);
+    assert_eq!(a.page().reader.cursor(), None);
     keys(&mut a, " oj");
     key(&mut a, Enter, Mods::NONE);
-    assert_eq!(a.page().current(), 2);
+    assert_eq!(a.page().reader.current(), 2);
     key(&mut a, Char('l'), Mods::ALT);
     assert_eq!(a.focus, Focus::Outline);
     key(&mut a, Char('h'), Mods::ALT);
@@ -180,7 +180,7 @@ fn external_changes_reflow_every_split_outline_and_inactive_tab() {
     fs::write(&tmp, "# Inserted\n\n# Title\n\nSecond\n\n## Renamed").unwrap();
     fs::rename(tmp, &path).unwrap();
     wait(&mut a, |a, s| {
-        a.pages.values().all(|p| p.pos.block == 2) && s.matches("Renamed").count() >= 3
+        a.pages.values().all(|p| p.reader.top.block == 2) && s.matches("Renamed").count() >= 3
     });
     let other = t.path().join("other.md");
     fs::write(&other, "other").unwrap();
@@ -338,12 +338,15 @@ fn moving_a_split_keeps_its_buffer_and_its_scroll_anchor() {
         key(&mut a, Char(c), Mods::NONE);
     }
     keys(&mut a, "jj");
-    let anchor = a.page().pos.block;
+    let anchor = a.page().reader.top.block;
     let win = a.win;
     for dir in ['H', 'L', 'K', 'J'] {
         key(&mut a, Char('w'), Mods::CONTROL);
         key(&mut a, Char(dir), Mods::SHIFT);
-        assert_eq!((a.win, a.page().pos.block, a.pages.len()), (win, anchor, 3));
+        assert_eq!(
+            (a.win, a.page().reader.top.block, a.pages.len()),
+            (win, anchor, 3)
+        );
         let r = a.page().rect;
         match dir {
             'H' => assert_eq!(r.x, 0),
@@ -407,7 +410,9 @@ fn rapid_normal_insert_and_two_stage_exit() {
         for k in exit {
             a.key(KeyEvent::new(k, Mods::NONE)).unwrap();
         }
-        wait(&mut a, |a, _| !a.editing() && a.page().select.is_none());
+        wait(&mut a, |a, _| {
+            !a.editing() && a.page().reader.cursor().is_none()
+        });
         assert_eq!(&*a.doc().text, "# Head\n\nother");
         keys(&mut a, "ijii");
         wait(&mut a, |_, s| {
@@ -425,7 +430,7 @@ fn rapid_normal_insert_and_two_stage_exit() {
 fn jk_only_leaves_insert_and_preserves_pastes_and_literal_text() {
     let (_dir, mut a) = setup("First\nSecond\n\nbody");
     keys(&mut a, "ijk");
-    assert_eq!(a.page().select, Some(0));
+    assert_eq!(a.page().reader.cursor(), Some(0));
     keys(&mut a, "i");
     wait(&mut a, |_, s| {
         s.contains("VIM NORMAL") && s.contains("Second")
@@ -447,9 +452,9 @@ fn jk_only_leaves_insert_and_preserves_pastes_and_literal_text() {
     keys(&mut a, "q");
     wait(&mut a, |a, _| !a.editing());
     assert_eq!(&*a.doc().text, "qjkjjk文kFirst\nSecond\n\nbody");
-    assert_eq!(a.page().select, Some(0));
+    assert_eq!(a.page().reader.cursor(), Some(0));
     key(&mut a, Esc, Mods::NONE);
-    assert_eq!(a.page().select, None);
+    assert_eq!(a.page().reader.cursor(), None);
 }
 
 #[test]
@@ -497,15 +502,15 @@ fn padded_preview_in_each_split_and_immediate_jk_move() {
         assert_eq!(marked, win == a.win);
     }
     let last = a.page().visible.last().unwrap().0;
-    a.select((last - a.page().current()) as isize);
-    let anchor = a.page().pos;
-    let block = a.page().current();
+    a.select((last - a.page().reader.current()) as isize);
+    let anchor = a.page().reader.top;
+    let block = a.page().reader.current();
     keys(&mut a, "j");
-    assert_eq!(a.page().current(), block + 1);
-    assert!(a.page().pos.block > anchor.block);
+    assert_eq!(a.page().reader.current(), block + 1);
+    assert!(a.page().reader.top.block > anchor.block);
     keys(&mut a, "k");
-    assert_eq!(a.page().select, Some(block));
-    assert_eq!(a.page().current(), block);
+    assert_eq!(a.page().reader.cursor(), Some(block));
+    assert_eq!(a.page().reader.current(), block);
 }
 
 #[test]
@@ -536,7 +541,7 @@ fn outline_guides_folding_navigation_and_tree_disclosure() {
     assert_eq!(a.outline.idx, 1);
     keys(&mut a, "jo");
     assert_eq!(a.focus, Focus::Page(1));
-    assert_eq!(a.page().current(), 2);
+    assert_eq!(a.page().reader.current(), 2);
     key(&mut a, Char('l'), Mods::ALT);
     assert_eq!(a.focus, Focus::Outline);
     assert_eq!(a.outline.idx, 2);
@@ -716,7 +721,7 @@ fn write_keeps_entire_new_source_in_the_editor_until_exit() {
     wait(&mut app, |a, s| !a.editing() && s.contains("OneMore"));
     assert_eq!(app.doc().blocks.len(), 5);
     keys(&mut app, "j");
-    assert_eq!(app.page().current(), 1);
+    assert_eq!(app.page().reader.current(), 1);
     keys(&mut app, "u");
     assert_eq!(&*app.doc().text, text);
     keys(&mut app, "u");

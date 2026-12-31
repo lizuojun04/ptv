@@ -129,10 +129,10 @@ fn delayed_table_cells_preserve_the_same_reading_line_in_each_split() {
     for page in [&mut left, &mut right] {
         let (first, _) = paint(page, &doc, &mut lib);
         let row = line(&first, "ReadHere");
-        page.scroll(row as isize, &doc, &mut lib);
+        page.viewport(&doc, &mut lib).scroll(row as isize);
         assert_eq!(line(&paint(page, &doc, &mut lib).0, "ReadHere"), 0);
     }
-    let old = left.pos.row;
+    let old = left.reader.top.row;
     a.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !lib.poll() {
@@ -146,7 +146,7 @@ fn delayed_table_cells_preserve_the_same_reading_line_in_each_split() {
     settle(&mut lib);
     for page in [&mut left, &mut right] {
         assert_eq!(line(&paint(page, &doc, &mut lib).0, "ReadHere"), 0);
-        page.jump(0);
+        page.reader.jump(0);
         let (ready, images) = paint(page, &doc, &mut lib);
         assert_eq!(images.len(), 2);
         assert!(line(&ready, "ReadHere") < old);
@@ -161,10 +161,10 @@ fn scrolling_into_an_estimate_keeps_the_caption_on_screen() {
     let mut lib = Library::new(Mode::Kitty);
     let mut page = Page::new(0);
     page.rect = Rect::new(0, 0, 110, 36);
-    page.jump(1);
+    page.reader.jump(1);
     let (first, _) = paint(&mut page, &doc, &mut lib);
     let top = line(&first, "Caption") - 4;
-    page.scroll(top as isize, &doc, &mut lib);
+    page.viewport(&doc, &mut lib).scroll(top as isize);
     let (before, _) = paint(&mut page, &doc, &mut lib);
     assert_eq!(line(&before, "Caption"), 4);
     go.send(()).unwrap();
@@ -189,17 +189,17 @@ fn visual_selection_retains_context_when_a_picture_shrinks() {
     let mut lib = Library::new(Mode::Kitty);
     let mut page = Page::new(0);
     page.rect = Rect::new(0, 0, 110, 36);
-    page.jump(20);
-    page.select_block(20, &doc, &mut lib);
-    page.visual_anchor = page.select;
-    page.select_block(21, &doc, &mut lib);
+    page.reader.jump(20);
+    page.reader.select_to(20);
+    page.reader.start_visual();
+    page.reader.select_to(21);
     let (before, _) = paint(&mut page, &doc, &mut lib);
     assert!(line(&before, "Caption") > 7);
     go.send(()).unwrap();
     settle(&mut lib);
     let (after, _) = paint(&mut page, &doc, &mut lib);
     assert_eq!(line(&after, "Caption"), 7);
-    assert_eq!(page.selected_blocks(), 20..22);
+    assert_eq!(page.reader.selected(), 20..22);
 }
 
 #[test]
@@ -229,10 +229,10 @@ fn scroll_back_and_resize_reuse_ready_rasters_without_another_decode() {
             .id()
     };
     let original = id(&page);
-    page.jump(50);
+    page.reader.jump(50);
     paint(&mut page, &doc, &mut lib);
     assert!(page.cache.peek(&0).is_none());
-    page.jump(0);
+    page.reader.jump(0);
     for width in [92, 43, 100] {
         page.rect.width = width;
         let (_, images) = paint(&mut page, &doc, &mut lib);
@@ -258,10 +258,10 @@ fn footer_tracks_the_first_visible_failure_in_a_long_table() {
     let (lines, _) = paint(&mut page, &doc, &mut lib);
     assert_eq!(page.media_error, Some("[Image not found]"));
     page.rect.height = 2;
-    page.pos.row = line(&lines, "[Image decode failed]");
+    page.reader.top.row = line(&lines, "[Image decode failed]");
     paint(&mut page, &doc, &mut lib);
     assert_eq!(page.media_error, Some("[Image decode failed]"));
-    page.pos.row = line(&lines, "End");
+    page.reader.top.row = line(&lines, "End");
     paint(&mut page, &doc, &mut lib);
     assert!(page.media_error.is_none());
 }

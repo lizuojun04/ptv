@@ -5,9 +5,7 @@ pub struct Jump {
     pub preview: Option<(usize, usize)>,
     pub note: Option<String>,
     pub id: usize,
-    pub pos: Anchor,
-    pub select: Option<usize>,
-    follow: bool,
+    reader: Reader,
     pub destination: Option<Anchor>,
 }
 
@@ -20,6 +18,9 @@ pub struct History {
 }
 
 impl History {
+    pub(super) fn highlighting(&self) -> bool {
+        self.highlight.is_some()
+    }
     pub fn clear_marker(&mut self) {
         self.target = None;
         self.highlight = None
@@ -44,8 +45,7 @@ impl History {
             .chain(&mut self.back)
             .filter(|p| p.id == id)
         {
-            p.pos.block = shift(p.pos.block);
-            p.select = p.select.map(&shift);
+            p.reader.remap(&shift);
             if let Some(a) = &mut p.destination {
                 a.block = shift(a.block)
             }
@@ -57,13 +57,16 @@ impl Page {
     fn target(&self) -> Option<Anchor> {
         self.jumps
             .target
-            .filter(|(to, pos)| *pos == self.pos && self.select.is_none_or(|s| s == to.block))
+            .filter(|(to, pos)| {
+                *pos == self.reader.top && self.reader.cursor().is_none_or(|s| s == to.block)
+            })
             .map(|(to, _)| to)
     }
     pub fn current_heading(&self, doc: &Doc) -> usize {
         let anchor = self.target().unwrap_or_else(|| {
-            self.select
-                .map_or(self.pos, |block| Anchor { block, row: 0 })
+            self.reader
+                .cursor()
+                .map_or(self.reader.top, |block| Anchor { block, row: 0 })
         });
         let first = doc.heads.partition_point(|h| h.block < anchor.block);
         let end = doc.heads.partition_point(|h| h.block <= anchor.block);
@@ -94,44 +97,43 @@ impl Page {
             note: None,
             preview: None,
             id: self.id,
-            pos: self.pos,
-            select: self.select,
-            follow: self.follow_selection,
+            reader: self.reader,
             destination: self.target(),
         }
     }
     pub fn restore(&mut self, point: Jump) {
-        self.pos = point.pos;
         self.pin = None;
-        self.select = point.select;
-        self.visual_anchor = None;
-        self.follow_selection = point.follow;
+        self.reader = point.reader;
+        self.reader.collapse();
         self.jumps.flash(
-            point.destination.unwrap_or(Anchor {
-                block: point.select.unwrap_or(point.pos.block),
-                row: if point.select.is_some() {
-                    0
-                } else {
-                    point.pos.row
-                },
+            point.destination.unwrap_or_else(|| {
+                self.reader
+                    .cursor()
+                    .map_or(self.reader.top, |block| Anchor { block, row: 0 })
             }),
-            self.pos,
+            self.reader.top,
         );
     }
-    pub fn locate(&mut self, doc: &Doc, entry: usize, lib: &mut Library) -> Anchor {
-        let h = &doc.anchors.entries()[entry];
-        let mut block = doc.at_byte(h.offset);
+    pub fn locate(&mut self, doc: &Doc, entry_index: usize, lib: &mut Library) -> Anchor {
+        let h = &doc.anchors.entries()[entry_index];
+        let mut block = doc.blocks.at_byte(h.offset);
         if !doc.md {
             return Anchor { block, row: 0 };
         }
         let doc_start = doc.blocks[block].bytes.start;
-        let mut row = self
-            .block(doc, block, lib)
+        let mut row = entry(&mut self.cache, self.width, doc, block, lib)
+            .borrow()
             .document
             .as_ref()
-            .and_then(|layout| doc.anchors.row(entry, doc_start, layout))
+            .and_then(|layout| doc.anchors.row(entry_index, doc_start, layout))
             .unwrap_or(0);
-        while block + 1 < doc.blocks.len() && self.block(doc, block, lib).lines().len() <= row {
+        while block + 1 < doc.blocks.len()
+            && entry(&mut self.cache, self.width, doc, block, lib)
+                .borrow()
+                .lines()
+                .len()
+                <= row
+        {
             row = 0;
             block += 1;
         }
@@ -139,23 +141,8 @@ impl Page {
     }
     pub fn land(&mut self, target: Anchor, doc: &Doc, lib: &mut Library, context: bool) {
         self.pin = None;
-        self.visual_anchor = None;
-        self.jump(target.block);
-        self.pos = target;
-        self.follow_selection = false;
-        if context {
-            let height = self.rect.height as isize;
-            let margin = height / 5;
-            let mut missing = height - margin + target.row as isize;
-            for i in target.block..doc.blocks.len() {
-                if missing <= 0 {
-                    break;
-                }
-                missing -= self.rows(doc, i, lib) as isize;
-            }
-            self.scroll_rows(-margin - missing.max(0), doc, lib);
-        }
-        self.jumps.flash(target, self.pos);
+        self.viewport(doc, lib).land(target, context);
+        self.jumps.flash(target, self.reader.top);
     }
     pub fn draw_jump(&self, buf: &mut Buffer) {
         if self.jumps.highlight.is_some()

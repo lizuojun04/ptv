@@ -143,10 +143,11 @@ fn run(app: &mut app::App) -> io::Result<()> {
                 graphics.hide(term.backend_mut())?;
                 preview = !preview
             }
-            placements.clear();
             let viewport = display.draw(&mut term, app, &mut placements)?;
             display.flush(term.backend_mut(), app)?;
-            graphics.sync(term.backend_mut(), viewport, &placements)?;
+            if let Some(viewport) = viewport {
+                graphics.sync(term.backend_mut(), viewport, &placements)?;
+            }
             dirty = false;
             if prepare && app.editor_file().is_file() {
                 warm = external::Warm::start();

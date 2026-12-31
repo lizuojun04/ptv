@@ -105,39 +105,13 @@ impl Edit {
 }
 
 impl Doc {
-    pub fn block_at_or_after(&self, byte: usize) -> usize {
-        self.blocks
-            .partition_point(|b| b.bytes.end <= byte)
-            .min(self.blocks.len() - 1)
-    }
-
-    pub fn block_span(&self, blocks: &Range<usize>) -> Range<usize> {
-        let start = if blocks.start == 0 {
-            0
-        } else {
-            self.blocks[blocks.start].bytes.start
-        };
-        let body = self.blocks[blocks.end - 1].bytes.end;
-        let end = if let Some(next) = self.blocks.get(blocks.end) {
-            let gap = &self.text[body..next.bytes.start];
-            gap.strip_suffix('\n')
-                .and_then(|s| s.rfind('\n'))
-                .map_or(body, |i| body + gap[..i].trim_end_matches('\r').len())
-        } else {
-            self.text
-                .strip_suffix('\n')
-                .map_or(self.text.len(), |s| s.trim_end_matches('\r').len())
-        };
-        start..end
-    }
-
     pub fn delete_blocks(&self, blocks: Range<usize>) -> Edit {
         let i = blocks.start;
-        let block = self.block_span(&blocks);
+        let block = self.blocks.span(&self.text, &blocks);
         let range = if let Some(next) = self.blocks.get(blocks.end) {
             block.start..next.bytes.start
         } else if i > 0 {
-            self.block_span(&(i - 1..i)).end..block.end
+            self.blocks.span(&self.text, &(i - 1..i)).end..block.end
         } else {
             0..self.text.len()
         };
@@ -169,7 +143,7 @@ impl Doc {
         }
         Edit::insert(
             &self.text,
-            self.block_span(&(i..i + 1)),
+            self.blocks.span(&self.text, &(i..i + 1)),
             Insert::Below,
             &text,
         )

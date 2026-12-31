@@ -135,13 +135,13 @@ impl App {
             "OPEN".to_owned()
         } else if self.hints.is_some() {
             "LINK".to_owned()
-        } else if matches!(self.focus, Focus::Page(_)) && page.visual_anchor.is_some() {
-            format!("VISUAL · {}", page.selected_blocks().len())
+        } else if matches!(self.focus, Focus::Page(_)) && page.reader.origin().is_some() {
+            format!("VISUAL · {}", page.reader.selected().len())
         } else {
             match self.focus {
                 Focus::Tree => "FILES",
                 Focus::Outline => "OUTLINE",
-                _ if page.select.is_some() => "BLOCK",
+                _ if page.reader.cursor().is_some() => "BLOCK",
                 _ => "READ",
             }
             .to_owned()
@@ -180,10 +180,10 @@ impl App {
                         "h/l folder   s root   o open   I ignored   y/x/p   c… path   ? help"
                     }
                     Focus::Outline => "j/k move   h/l fold   Tab preview   o/Enter jump",
-                    _ if page.visual_anchor.is_some() => {
+                    _ if page.reader.origin().is_some() => {
                         "j/k extend   d/y/p delete/copy/paste   u/r undo/redo   v/Esc back"
                     }
-                    _ if page.select.is_some() => {
+                    _ if page.reader.cursor().is_some() => {
                         "j/k move   v visual   i source   o/O below/above   d/y/p delete/copy/paste   u/r undo/redo   q back"
                     }
                     _ if doc.md => page.media_error.unwrap_or(
@@ -223,7 +223,7 @@ impl App {
         let info = format!(
             " {}   {} / {}  ",
             tree::name(&doc.path),
-            page.current() + 1,
+            page.reader.current() + 1,
             doc.blocks.len()
         );
         let right = if self.prompt.is_some() || !self.notice.is_empty() {
@@ -320,7 +320,40 @@ impl App {
             rect,
         )
     }
+    fn prepare_selection(&mut self) {
+        // Coalesce fast selection changes. Never start an editor for a read-only visit.
+        self.prepare_at = (!self.editing()
+            && self.page().reader.cursor().is_some()
+            && self.page().reader.origin().is_none()
+            && matches!(self.focus, Focus::Page(_)))
+        .then(|| Instant::now() + Duration::from_millis(12));
+    }
+
+    pub fn paint_selection(&mut self, f: &mut Frame) -> Option<[Rect; 3]> {
+        let previous = self.selection_before.take()?;
+        let area = f.area();
+        if area.width < 12 || area.height < 4 {
+            return None;
+        }
+        let page = self.pages.get_mut(&self.win).unwrap();
+        let changed = page.repaint_selection(f, &self.docs[&page.id], previous)?;
+        self.prepare_selection();
+        if !self.right.is_empty() {
+            f.render_widget(Clear, self.right);
+            self.draw_outline(f);
+        }
+        let footer = Rect::new(0, area.bottom() - 1, area.width, 1);
+        f.render_widget(Clear, footer);
+        self.footer(f, footer);
+        let areas = [changed, self.right, footer];
+        for r in areas {
+            self.library.renderer.plugins().apply(f.buffer_mut(), r);
+        }
+        Some(areas)
+    }
+
     pub fn draw(&mut self, f: &mut Frame, images: &mut Vec<Placement>) {
+        self.selection_before = None;
         self.page_mut().edit_rect = Rect::default();
         let area = f.area();
         if area.width < 12 || area.height < 4 {
@@ -390,12 +423,7 @@ impl App {
         }
         let mut assets = vec![];
         let editing = self.editing();
-        // Coalesce fast selection changes. Never start an editor for a read-only visit.
-        self.prepare_at = (!editing
-            && self.page().select.is_some()
-            && self.page().visual_anchor.is_none()
-            && matches!(self.focus, Focus::Page(_)))
-        .then(|| Instant::now() + Duration::from_millis(12));
+        self.prepare_selection();
         let divided = self.pages.len() > 1;
         for (&win, p) in &mut self.pages {
             if p.rect.is_empty() {

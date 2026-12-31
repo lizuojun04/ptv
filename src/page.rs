@@ -15,8 +15,9 @@ use std::{
 
 mod edit;
 mod navigation;
-mod scroll;
 pub use navigation::{Jump, paint_mark};
+pub use pt_reader::Anchor;
+use pt_reader::{Extent, Reader, Viewport};
 mod hints;
 pub use hints::Hints;
 mod selection;
@@ -87,18 +88,30 @@ impl View {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct Anchor {
-    pub block: usize,
-    pub row: usize,
+fn entry<'a>(
+    cache: &'a mut LruCache<usize, Block>,
+    width: usize,
+    doc: &Doc,
+    i: usize,
+    lib: &mut Library,
+) -> &'a Block {
+    let block = cache.get_or_insert_mut(i, || {
+        render(doc, doc.raw(i), doc.blocks[i].bytes.start, width, lib)
+    });
+    lib.reflow(block, width as u16, doc.dir());
+    block
+}
+
+fn extent(doc: &Doc, i: usize, view: &View) -> Extent {
+    Extent {
+        rows: view.height(),
+        gap: usize::from(doc.md && i + 1 < doc.blocks.len()),
+    }
 }
 
 pub struct Page {
     pub id: usize,
-    pub pos: Anchor,
-    pub select: Option<usize>,
-    pub visual_anchor: Option<usize>,
-    follow_selection: bool,
+    pub reader: Reader,
     history: HashMap<usize, Anchor>,
     pub jumps: navigation::History,
     cache: LruCache<usize, Block>,
@@ -107,6 +120,7 @@ pub struct Page {
     pub rect: Rect,
     pub edit_rect: Rect,
     pub visible: Vec<(usize, isize)>,
+    previous: Vec<(usize, isize)>,
     visible_height: u16,
     pub media_error: Option<&'static str>,
 }
@@ -114,10 +128,7 @@ impl Page {
     pub fn new(id: usize) -> Self {
         Self {
             id,
-            pos: Anchor::default(),
-            select: None,
-            visual_anchor: None,
-            follow_selection: false,
+            reader: Reader::default(),
             history: HashMap::new(),
             jumps: Default::default(),
             pin: None,
@@ -126,6 +137,7 @@ impl Page {
             rect: Rect::default(),
             edit_rect: Rect::default(),
             visible: vec![],
+            previous: vec![],
             visible_height: 0,
             media_error: None,
         }
@@ -133,29 +145,22 @@ impl Page {
     pub fn duplicate(&self) -> Self {
         let mut next = Self::new(self.id);
         next.history = self.history.clone();
-        next.pos = self.pos;
+        next.reader.top = self.reader.top;
         next
     }
-    pub fn current(&self) -> usize {
-        self.select.unwrap_or(self.pos.block)
-    }
-    pub fn selected_blocks(&self) -> std::ops::Range<usize> {
-        let Some(cursor) = self.select else {
-            return 0..0;
-        };
-        let anchor = self.visual_anchor.unwrap_or(cursor);
-        anchor.min(cursor)..anchor.max(cursor) + 1
+    pub fn select_middle(&mut self) {
+        self.reader
+            .select_middle(&self.visible, self.visible_height.into());
     }
     pub fn open(&mut self, id: usize) {
         if id == self.id {
             return;
         }
-        self.history.insert(self.id, self.pos);
+        self.history.insert(self.id, self.reader.top);
         self.id = id;
         self.jumps.clear_marker();
-        self.pos = self.history.remove(&id).unwrap_or_default();
-        self.select = None;
-        self.visual_anchor = None;
+        self.reader.top = self.history.remove(&id).unwrap_or_default();
+        self.reader.read();
         self.reset()
     }
     pub fn forget(&mut self, id: usize) {
@@ -166,13 +171,6 @@ impl Page {
         self.pin = None;
         self.cache.clear();
         self.visible.clear()
-    }
-    pub fn jump(&mut self, idx: usize) {
-        self.pos = Anchor { block: idx, row: 0 };
-        if self.select.is_some() {
-            self.select = Some(idx);
-            self.follow_selection = true;
-        }
     }
     pub fn moved(&mut self, id: usize, old: &Doc, next: &Doc) {
         let tail = std::cell::OnceCell::new();
@@ -190,7 +188,7 @@ impl Page {
         let matches = std::cell::OnceCell::new();
         let shift = |i: usize| {
             let i = i.min(old.blocks.len() - 1);
-            let candidate = next.at_line(old.blocks[i].line);
+            let candidate = next.blocks.at_line(old.blocks[i].line);
             if next.raw(candidate) == old.raw(i) {
                 return candidate;
             }
@@ -198,7 +196,9 @@ impl Page {
             let offset = old.blocks[i].bytes.start;
             let same_end = suffix();
             if old.text.len() - offset <= same_end {
-                return next.at_byte(next.text.len() - (old.text.len() - offset));
+                return next
+                    .blocks
+                    .at_byte(next.text.len() - (old.text.len() - offset));
             }
             let map = matches.get_or_init(|| {
                 let mut map = HashMap::<&str, Vec<usize>>::new();
@@ -220,9 +220,7 @@ impl Page {
         self.jumps.remap(id, shift);
         if self.id == id {
             self.jumps.clear_marker();
-            self.pos.block = shift(self.pos.block);
-            self.select = self.select.map(shift);
-            self.visual_anchor = self.visual_anchor.map(shift);
+            self.reader.remap(shift);
             if old.refs != next.refs || old.media || !old.anchors.same_notes(&next.anchors) {
                 self.reset()
             } else {
@@ -242,33 +240,40 @@ impl Page {
             a.block = shift(a.block)
         }
     }
-    fn entry(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> &Block {
-        let block = self.cache.get_or_insert_mut(i, || {
-            render(doc, doc.raw(i), doc.blocks[i].bytes.start, self.width, lib)
-        });
-        lib.reflow(block, self.width as u16, doc.dir());
-        block
+    pub fn viewport<'a>(
+        &'a mut self,
+        doc: &'a Doc,
+        lib: &'a mut Library,
+    ) -> Viewport<'a, impl FnMut(usize) -> Extent + 'a> {
+        let (cache, width) = (&mut self.cache, self.width);
+        self.reader
+            .viewport(doc.blocks.len(), self.rect.height.into(), move |i| {
+                let view = entry(cache, width, doc, i, lib).borrow();
+                extent(doc, i, &view)
+            })
     }
-    fn block(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> Ref<'_, View> {
-        self.entry(doc, i, lib).borrow()
-    }
+
     fn remember_position(&mut self) {
         self.pin = None;
-        if self.pos.row == 0 {
+        if self.reader.top.row == 0 {
             return;
         }
-        if let Some(block) = self.cache.peek(&self.pos.block)
+        if let Some(block) = self.cache.peek(&self.reader.top.block)
             && let Some(layout) = &block.borrow().document
             && layout.media().iter().any(|d| d.status() == Status::Pending)
         {
-            self.pin = Some((self.pos, layout.anchor(self.pos.row), layout.height()));
+            self.pin = Some((
+                self.reader.top,
+                layout.anchor(self.reader.top.row),
+                layout.height(),
+            ));
         }
     }
     fn anchor_media(&mut self, doc: &Doc, lib: &mut Library) {
         let Some((pos, pin, height)) = self.pin.take() else {
             return;
         };
-        if pos != self.pos {
+        if pos != self.reader.top {
             return;
         }
         let Some(block) = self.cache.peek(&pos.block) else {
@@ -289,16 +294,13 @@ impl Page {
         if change == 0 && row == pos.row {
             return;
         }
-        self.pos.row = row;
+        self.reader.top.row = row;
         // A document anchor stops at its first row. A page may scroll further
         // into the preceding block to keep the following caption in place.
         let target = pos.row as isize + change;
-        if row == 0 && target < 0 && self.select.is_none() {
-            self.scroll_rows(target, doc, lib)
+        if row == 0 && target < 0 && self.reader.cursor().is_none() {
+            self.viewport(doc, lib).pan(target)
         }
-    }
-    fn rows(&mut self, doc: &Doc, i: usize, lib: &mut Library) -> usize {
-        self.block(doc, i, lib).height() + usize::from(doc.md && i + 1 < doc.blocks.len())
     }
     pub fn media(&self, doc: &Doc, renderer: &Renderer) -> Option<Preview> {
         if !doc.md && !doc.media {
@@ -312,17 +314,18 @@ impl Page {
             let raw = doc.raw(i);
             let mut visit = |index, range: std::ops::Range<usize>| {
                 let dist = (
-                    i.abs_diff(self.current()),
-                    if i == self.pos.block {
-                        self.pos
+                    i.abs_diff(self.reader.current()),
+                    if i == self.reader.top.block {
+                        self.reader
+                            .top
                             .row
                             .clamp(range.start, range.end - 1)
-                            .abs_diff(self.pos.row)
+                            .abs_diff(self.reader.top.row)
                     } else {
                         0
                     },
                 );
-                if dist < closest.0 || dist == closest.0 && i < self.current() {
+                if dist < closest.0 || dist == closest.0 && i < self.reader.current() {
                     closest = (dist, index)
                 }
             };
@@ -412,7 +415,7 @@ impl Page {
             span.prepare(doc, lib, r.width as usize);
             &*span
         });
-        let selecting = edit.is_none() && self.select.is_some();
+        let selecting = edit.is_none() && self.reader.cursor().is_some();
         let w = (r.width as usize).max(1);
         if self.width != w {
             self.width = w;
@@ -421,59 +424,17 @@ impl Page {
             }
         }
         let n = doc.blocks.len();
-        self.pos.block = self.pos.block.min(n - 1);
-        self.select = self.select.map(|i| i.min(n - 1));
-        self.visual_anchor = self.visual_anchor.map(|i| i.min(n - 1));
         self.anchor_media(doc, lib);
-        let top_rows = if selecting && self.select == Some(self.pos.block) {
-            self.block(doc, self.pos.block, lib).height()
+        let start = if let Some(span) = edit {
+            self.edit_start(span, doc, lib)
         } else {
-            self.rows(doc, self.pos.block, lib)
+            self.viewport(doc, lib).fit();
+            self.reader.top
         };
-        self.pos.row = self.pos.row.min(top_rows - 1);
-        let mut y = -(self.pos.row as isize);
-        let mut i = self.pos.block;
-        // A resize or a newly decoded image can push a selected block below the fold.
-        if let Some(sel) = self.select {
-            let sel = edit.map_or(sel, |span| span.blocks.start);
-            let mut before = y;
-            let mut k = i;
-            while k < sel && before < r.height as isize {
-                before += self.rows(doc, k, lib) as isize;
-                k += 1
-            }
-            if let Some(span) = edit {
-                let room = (r.height - self.grid_area(0, span.lines).height) as isize;
-                if sel == n && before + 1 > room {
-                    self.pos = Anchor {
-                        block: n - 1,
-                        row: self.rows(doc, n - 1, lib) - 1,
-                    };
-                    self.scroll_rows((2 - room).min(0), doc, lib);
-                } else if sel < i || before + span.lead() > room {
-                    self.pos = Anchor { block: sel, row: 0 };
-                    self.scroll_rows((span.lead() - room).min(0), doc, lib);
-                }
-                if sel == n && room < 2 {
-                    i = n;
-                    y = 0;
-                } else {
-                    i = self.pos.block;
-                    y = -(self.pos.row as isize);
-                }
-            } else {
-                self.keep_visible(sel, before, doc, lib);
-                i = self.pos.block;
-                y = -(self.pos.row as isize);
-            }
-        }
-        let previous = std::mem::take(&mut self.visible);
-        let margin = r.x - self.rect.x;
-        let mut rail = selection::Rail {
-            area: Rect::new(self.rect.x, r.y, margin, r.height),
-            blocks: self.selected_blocks(),
-            cursor: self.current(),
-        };
+        let mut i = start.block;
+        let mut y = -(start.row as isize);
+        std::mem::swap(&mut self.previous, &mut self.visible);
+        self.visible.clear();
         let mut pending = edit;
         let mut measured = r;
         let mut error = None;
@@ -505,12 +466,11 @@ impl Page {
                 break;
             }
             self.visible.push((i, y));
-            let entry = self.entry(doc, i, lib);
+            let entry = entry(&mut self.cache, self.width, doc, i, lib);
             let rows = (-y).max(0) as usize..(r.height as isize - y) as usize;
             lib.fill(entry, doc.dir(), rows.clone());
             let block = entry.borrow();
-            let h = block.height() + usize::from(doc.md && i + 1 < n);
-            let selected = selecting && rail.blocks.contains(&i);
+            let size = extent(doc, i, &block);
             // Keep scheduling the visible work, but don't place captions at
             // provisional coordinates while ffprobe is finding the first size.
             if edit.is_none()
@@ -526,23 +486,15 @@ impl Page {
                     );
                 }
             }
-            if selected {
-                rail.area.height = measured.height;
-                rail.draw(f, i, y, h);
-            }
             block.paint(f, measured, y, images, assets);
             if block.has_media() && error.is_none() {
                 error = block.error(rows)
             }
-            if selecting && !selected {
-                for line in y.max(0)..(y + block.height() as isize).min(measured.height as isize) {
-                    palette::mute_row(
-                        f.buffer_mut(),
-                        Rect::new(r.x, r.y + line as u16, r.width, 1),
-                    );
-                }
+            if selecting {
+                let decoration = self.reader.decoration(i, y, size, measured.height.into());
+                selection::paint(f.buffer_mut(), self.rect.x, measured, decoration);
             }
-            y += h as isize;
+            y += size.total() as isize;
             i += 1;
         }
         self.visible_height = y.clamp(0, measured.height as isize) as u16;
@@ -550,8 +502,8 @@ impl Page {
         self.remember_position();
         // Only visible blocks pin textures. Library retains recently used ones
         // under its byte budget and checks file identity when they come back.
-        for (old, _) in previous {
-            if !(self.pos.block..i).contains(&old)
+        for &(old, _) in &self.previous {
+            if !(self.reader.top.block..i).contains(&old)
                 && self
                     .cache
                     .peek(&old)

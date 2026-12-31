@@ -11,7 +11,7 @@ ptv --theme terminal README.md
 
 ## 安装
 
-Linux x86-64 的发布构建静态链接 musl，可直接复制到 Ubuntu 22.04。构建机需要 Rust stable、rustup、make、binutils。首次构建时 Cargo 会从 GitHub 下载锁定版本的 [pt-render](https://github.com/lizuojun04/pt-render)，无需单独克隆该仓库。下面的命令在项目根目录执行。
+Linux x86-64 的发布构建静态链接 musl，可直接复制到 Ubuntu 22.04。构建机需要 Rust stable、rustup、make、binutils。首次构建时 Cargo 会从 GitHub 下载 [pt-render](https://github.com/lizuojun04/pt-render) 和同仓库的 `pt-reader`。两者锁定到同一提交，无需单独克隆仓库。下面的命令在项目根目录执行。
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
@@ -124,7 +124,7 @@ sudo apt install neovim  # 或 sudo apt install vim
 
 删除、粘贴、撤销和重做会立即写入文件。每个打开的文件独立记录这些操作和源码编辑中的每次实际保存，同一文件的分屏共享记录。撤销后进行新修改会清除重做记录。关闭标签或加载外部写入的新内容后，该文件的撤销记录清空。
 
-运行 `python3 tests/latency.py ~/.local/bin/ptv` 测量 5 万行文档的选块延迟。加上 `--reflow` 可测量显示和隐藏大纲时 400 行 Rust 代码块的重排延迟。`python3 tests/edit_latency.py ~/.local/bin/ptv` 使用真实 Neovim 测量预编辑、插入和回显延迟。
+运行 `python3 tests/latency.py ~/.local/bin/ptv` 测量 5 万行文档的选块延迟，分别测试开关大纲时的单步移动和 Visual 连续向下、向上滚动。加上 `--reflow` 可测量显示和隐藏大纲时 400 行 Rust 代码块的重排延迟。`python3 tests/edit_latency.py ~/.local/bin/ptv` 使用真实 Neovim 测量预编辑、插入和回显延迟。
 
 ## 编辑与外部更新
 
@@ -143,4 +143,4 @@ sudo apt install neovim  # 或 sudo apt install vim
 
 ## 来源
 
-[pt-render](https://github.com/lizuojun04/pt-render) 负责 Markdown 排版、代码高亮、公式、Mermaid、表格、主题、代码图标和终端图形。ptv 负责文件和编辑、阅读位置、媒体获取和缓存、视频解码、快捷键和系统剪贴板。两者均使用 AGPL-3.0-only，见 [LICENSE](LICENSE)。文件类型图标来自 nvim-web-devicons，见 [MIT 许可](assets/LICENSE-devicons)。`tools/icons.lua` 用于重新导出图标，`ref-repos/` 只存放开发参考仓库。运行时无需 PUA、Node.js 或 Neovim 插件。
+[pt-render](https://github.com/lizuojun04/pt-render) 负责 Markdown 排版、代码高亮、公式、Mermaid、表格、主题、代码图标和终端图形。同仓库的 [pt-reader](https://github.com/lizuojun04/pt-render/tree/main/crates/pt-reader) 只依赖 Rust 标准库，复用解析得到的块范围，负责源码定位、阅读位置、选区和滚动。ptv 为每个分屏保存独立的阅读状态，按需测量块高，并在选区移动且视口不变时局部重绘。文件、编辑器、媒体获取与解码、快捷键和系统剪贴板由 ptv 管理。三个组件均使用 AGPL-3.0-only，见 [LICENSE](LICENSE)。文件类型图标来自 nvim-web-devicons，见 [MIT 许可](assets/LICENSE-devicons)。`tools/icons.lua` 用于重新导出图标，`ref-repos/` 只存放开发参考仓库。运行时无需 PUA、Node.js 或 Neovim 插件。

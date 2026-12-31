@@ -3,6 +3,7 @@ mod edit;
 use crate::rich;
 pub use change::Change;
 pub use edit::{Edit, Insert};
+use pt_reader::Blocks;
 use pt_render::navigation::{Catalog, Kind};
 use std::{
     fs, io,
@@ -26,11 +27,6 @@ pub fn stamp(p: &Path) -> Option<Stamp> {
     ))
 }
 
-#[derive(Clone, Debug)]
-pub struct Block {
-    pub bytes: Range<usize>,
-    pub line: usize,
-}
 pub struct Heading {
     pub entry: usize,
     pub depth: usize,
@@ -40,7 +36,7 @@ pub struct Heading {
 pub struct Doc {
     pub path: PathBuf,
     pub text: Arc<str>,
-    pub blocks: Vec<Block>,
+    pub blocks: Blocks,
     pub heads: Vec<Heading>,
     pub md: bool,
     pub media: bool,
@@ -100,20 +96,49 @@ impl Doc {
                 "md" | "markdown" | "mdx" | "mdown" | "mkd" | "mkdn" | "qmd" | "rmd"
             )
         });
-        let mut doc = Self {
+        let src = &*text;
+        let mut refs = String::new();
+        let mut anchors = Catalog::default();
+        let mut heads = Vec::new();
+        let blocks = if md {
+            let index = pt_render::markdown::Index::new(src);
+            anchors = Catalog::markdown(src, &index);
+            for def in index.references {
+                refs.push('\n');
+                refs.push_str(&src[def]);
+                refs.push('\n');
+            }
+            Blocks::markdown(src, index.blocks)
+        } else {
+            if pt_render::Format::from_path(&path) == Some(pt_render::Format::Html) {
+                anchors = Catalog::html(src);
+            }
+            Blocks::lines(src)
+        };
+        for (entry, h) in anchors.entries().iter().enumerate() {
+            let Kind::Heading(depth) = h.kind else {
+                continue;
+            };
+            let (title, pos) = (&h.title, h.offset);
+            heads.push(Heading {
+                entry,
+                depth,
+                title: rich::clean(title),
+                block: blocks.at_byte(pos),
+            })
+        }
+        Self {
             path,
             md,
             media: false,
             text,
             stamp,
-            blocks: vec![],
-            heads: vec![],
-            refs: String::new(),
-            anchors: Catalog::default(),
+            blocks,
+            heads,
+            refs,
+            anchors,
             candidates: Default::default(),
-        };
-        doc.index();
-        doc
+        }
     }
     pub fn dir(&self) -> &Path {
         if self.stamp.is_none() {
@@ -135,105 +160,6 @@ impl Doc {
     pub fn may_contain_media(raw: &str) -> bool {
         raw.starts_with([' ', '\t']) || raw.contains(['[', '<', '$', '~', char::from(96), '\\'])
     }
-    pub fn at_line(&self, line: usize) -> usize {
-        self.blocks
-            .partition_point(|b| b.line <= line)
-            .saturating_sub(1)
-    }
-    pub fn at_byte(&self, byte: usize) -> usize {
-        self.blocks
-            .partition_point(|b| b.bytes.start <= byte)
-            .saturating_sub(1)
-    }
-    fn index(&mut self) {
-        let src = &*self.text;
-        let ranges = if self.md {
-            let index = pt_render::markdown::Index::new(src);
-            self.anchors = Catalog::markdown(src, &index);
-            for def in index.references {
-                self.refs.push('\n');
-                self.refs.push_str(&src[def]);
-                self.refs.push('\n');
-            }
-            index.blocks
-        } else {
-            let mut ranges = Vec::new();
-            let mut offset = 0;
-            for s in src.split_inclusive('\n') {
-                ranges.push(offset..offset + s.len());
-                offset += s.len()
-            }
-            if pt_render::Format::from_path(&self.path) == Some(pt_render::Format::Html) {
-                self.anchors = Catalog::html(src);
-            }
-            ranges
-        };
-        // Markdown offsets need to include indentation but exclude the line ending.
-        let mut at = 0;
-        let mut line = 1;
-        let mut last_math = false;
-        let mut push = |bytes: Range<usize>, blocks: &mut Vec<Block>| {
-            line += src[at..bytes.start].bytes().filter(|&b| b == b'\n').count();
-            at = bytes.start;
-            let s = src[bytes.clone()].trim();
-            let math = (s.starts_with("$$") && s.ends_with("$$"))
-                || (s.starts_with("\\[") && s.ends_with("\\]"));
-            if self.md && last_math && math {
-                blocks.last_mut().unwrap().bytes.end = bytes.end
-            } else {
-                blocks.push(Block { bytes, line })
-            }
-            last_math = math;
-        };
-        let mut end = 0;
-        for r in ranges {
-            if r.start < end {
-                continue;
-            }
-            let start = src[..r.start].rfind('\n').map_or(0, |p| p + 1).max(end);
-            if self.md
-                && let Some(gap) = nonblank(src, end..start)
-            {
-                push(gap, &mut self.blocks)
-            }
-            let right = start + src[start..r.end].trim_end_matches(['\r', '\n']).len();
-            let right = right + src[right..].find(['\n', '\r']).unwrap_or(src.len() - right);
-            push(start..right, &mut self.blocks);
-            end = right;
-        }
-        if let Some(tail) = nonblank(src, end..src.len()) {
-            push(tail, &mut self.blocks)
-        }
-        if self.blocks.is_empty() {
-            self.blocks.push(Block {
-                bytes: 0..0,
-                line: 1,
-            })
-        }
-        for (entry, h) in self.anchors.entries().iter().enumerate() {
-            let Kind::Heading(depth) = h.kind else {
-                continue;
-            };
-            let (title, pos) = (&h.title, h.offset);
-            self.heads.push(Heading {
-                entry,
-                depth,
-                title: rich::clean(title),
-                block: self.at_byte(pos),
-            })
-        }
-    }
-}
-
-fn nonblank(src: &str, range: Range<usize>) -> Option<Range<usize>> {
-    let piece = &src[range.clone()];
-    if piece.trim().is_empty() {
-        return None;
-    }
-    Some(
-        range.end - piece.trim_start_matches(['\n', '\r']).len()
-            ..range.start + piece.trim_end_matches(['\n', '\r']).len(),
-    )
 }
 
 #[cfg(test)]
@@ -269,7 +195,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1, "名字", 0), (1, "Setext", 7)]
         );
-        assert_eq!(doc.at_line(4), 1);
+        assert_eq!(doc.blocks.at_line(4), 1);
     }
     #[test]
     fn edits_rebase_across_an_atomic_replace_but_never_overwrite_an_overlapping_edit() {

@@ -121,7 +121,7 @@ fn m_opens_the_selected_item_and_cycles_all_kinds_in_source_order() {
     assert!(screen(&mut app).contains("## First"));
     keys(&mut app, "pm");
     assert!(!app.previewing());
-    assert_eq!(app.page().select, Some(1));
+    assert_eq!(app.page().reader.cursor(), Some(1));
 }
 
 #[test]

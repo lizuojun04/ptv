@@ -90,13 +90,17 @@ impl Display {
         term: &mut Terminal<impl Backend>,
         app: &mut App,
         placements: &mut Vec<Placement>,
-    ) -> io::Result<Rect> {
+    ) -> io::Result<Option<Rect>> {
         term.autoresize()?;
         let mut frame = term.get_frame();
         let viewport = frame.area();
         if self.last.area != viewport {
             self.last = Buffer::empty(viewport);
+        } else if let Some(areas) = app.paint_selection(&mut frame) {
+            self.update_regions(term, areas)?;
+            return Ok(None);
         }
+        placements.clear();
         frame.buffer_mut().reset();
         app.draw(&mut frame, placements);
         let mut next = std::mem::take(frame.buffer_mut());
@@ -104,7 +108,7 @@ impl Display {
             .draw(changes(&self.last, &next, viewport))?;
         std::mem::swap(&mut next, &mut self.last);
         *term.current_buffer_mut() = next;
-        Ok(viewport)
+        Ok(Some(viewport))
     }
 
     pub fn update_editor(
@@ -113,6 +117,14 @@ impl Display {
         app: &mut App,
     ) -> io::Result<()> {
         let areas = app.paint_editor(&mut term.get_frame());
+        self.update_regions(term, areas)
+    }
+
+    fn update_regions(
+        &mut self,
+        term: &mut Terminal<impl Backend>,
+        areas: impl IntoIterator<Item = Rect>,
+    ) -> io::Result<()> {
         let next = std::mem::take(term.current_buffer_mut());
         for r in areas.into_iter().filter(|r| !r.is_empty()) {
             term.backend_mut().draw(changes(&self.last, &next, r))?;
