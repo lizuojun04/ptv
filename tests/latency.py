@@ -23,7 +23,7 @@ def benchmark(binary, count, outline, code=False):
             doc.write_text("".join(f"Paragraph{i:05}\n\n## Section{i:05}\n\n" for i in range(12500)))
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 42, 129, 0, 0))
-        env = dict(os.environ, XDG_CONFIG_HOME=folder, PTV_THEME="tide")
+        env = dict(os.environ, PTV_HOME=folder + "/.ptv", XDG_CONFIG_HOME=folder, PTV_THEME="tide")
         proc = subprocess.Popen([binary, "--blocks", doc], env=env,
                                 stdin=slave, stdout=slave, stderr=slave)
 

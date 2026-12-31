@@ -30,7 +30,40 @@ pub(super) struct Git {
     pending: Option<mpsc::Receiver<Marks>>,
     queued: Option<PathBuf>,
 }
+pub(crate) fn inspect(root: &Path) -> (Marks, Option<PathBuf>) {
+    if let Some(repo) = root.ancestors().find(|p| p.join(".git").exists()) {
+        (status_in(root, repo), Some(repo.join(".git")))
+    } else {
+        (Marks::new(), None)
+    }
+}
+fn status_in(root: &Path, repo: &Path) -> Marks {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=normal",
+            "-z",
+            "--ignored=matching",
+            "--",
+            ".",
+        ])
+        .output();
+    match out {
+        Ok(out) if out.status.success() => parse(repo, &out.stdout),
+        _ => Marks::new(),
+    }
+}
 impl Git {
+    pub(super) fn set(&mut self, marks: Marks, meta: Option<PathBuf>) {
+        self.marks = marks;
+        self.metadata = meta
+    }
+
     pub fn refresh(&mut self, root: &Path) {
         if self.pending.is_some() {
             self.queued = Some(root.into());
@@ -47,25 +80,7 @@ impl Git {
         let repo = repo.to_owned();
         let root = root.to_owned();
         std::thread::spawn(move || {
-            let out = Command::new("git")
-                .current_dir(&root)
-                .args([
-                    "--no-optional-locks",
-                    "-c",
-                    "core.fsmonitor=false",
-                    "status",
-                    "--porcelain=v1",
-                    "--untracked-files=normal",
-                    "-z",
-                    "--ignored=matching",
-                    "--",
-                    ".",
-                ])
-                .output();
-            let marks = match out {
-                Ok(out) if out.status.success() => parse(&repo, &out.stdout),
-                _ => Marks::new(),
-            };
+            let marks = status_in(&root, &repo);
             let _ = tx.send(marks);
         });
     }

@@ -21,16 +21,21 @@ mod blocks;
 mod input;
 mod navigation;
 mod outline;
+pub mod windows;
+mod workspace;
 use outline::Outline;
 mod ui;
 
 pub enum Prompt {
+    Host(windows::Command),
     Rename(PathBuf),
     Create(PathBuf),
     Paste(PathBuf, bool, PathBuf),
     Delete(PathBuf),
 }
 pub struct App {
+    sidebar: Option<windows::Sidebar>,
+    remote: Option<workspace::Remote>,
     histories: BTreeMap<usize, blocks::History>,
     block_register: Option<String>,
     pub docs: BTreeMap<usize, Doc>,
@@ -87,6 +92,8 @@ impl App {
         }
         let id = *docs.keys().next().unwrap();
         Ok(Self {
+            remote: None,
+            sidebar: None,
             histories: BTreeMap::new(),
             block_register: None,
             docs,
@@ -142,7 +149,7 @@ impl App {
     }
     pub fn editor_file(&self) -> &Path {
         if self.focus == Focus::Tree
-            && let Some(file) = self.tree.selected().filter(|p| p.is_file())
+            && let Some(file) = self.tree.selected_file()
         {
             return file;
         }
@@ -188,6 +195,9 @@ impl App {
         }
     }
     pub fn open(&mut self, path: &Path, line: usize) -> io::Result<()> {
+        if self.fetch(path, workspace::Destination::Tab(line))? {
+            return Ok(());
+        }
         let path = fs::canonicalize(path)?;
         let id = if let Some((&id, _)) = self.docs.iter().find(|(_, d)| d.path == path) {
             id
@@ -298,7 +308,9 @@ impl App {
             return Ok(false);
         }
         let next = old.reread(stamp)?;
-        self.watch.sync(&old.path, stamp);
+        if self.remote.is_none() {
+            self.watch.sync(&old.path, stamp);
+        }
         if self.tree.visible && old.path.starts_with(&self.tree.root) {
             self.tree.refresh_git();
         }
@@ -333,6 +345,9 @@ impl App {
         Ok(true)
     }
     pub fn refresh(&mut self) {
+        if let Some(r) = &mut self.remote {
+            r.session.refresh();
+        }
         for id in self.docs.keys().copied().collect::<Vec<_>>() {
             if let Err(e) = self.reload(id) {
                 self.notice = e.to_string()
@@ -430,6 +445,7 @@ impl App {
     }
     fn open_editor(&mut self, preload: bool, insert: Option<Insert>) -> io::Result<()> {
         let doc = self.doc();
+        self.editable(&doc.path)?;
         let idx = self.page().reader.current();
         let change = match insert {
             Some(side) => Change::draft(doc, idx, side),
@@ -457,12 +473,22 @@ impl App {
             self.editor.as_mut().unwrap().paste(&s)?
         } else if let Some((_, s0)) = &mut self.prompt {
             s0.push_str(s.trim_end_matches(['\n', '\r']))
+        } else {
+            self.manager_paste(&s)
         }
         Ok(())
     }
     pub fn tick(&mut self) -> bool {
-        let mut redraw =
-            self.library.poll() | self.changes() | self.tree.poll() | self.poll_browser();
+        let mut redraw = self.windows_tick()
+            | self.host_tick()
+            | self.library.poll()
+            | (self.remote.is_none() && self.changes())
+            | self.tree.poll()
+            | self.poll_browser();
+        if let Some(e) = self.tree.error.take() {
+            self.notice = e;
+            redraw = true;
+        }
         for p in self.pages.values_mut() {
             redraw |= p.jumps.expire()
         }
@@ -534,6 +560,9 @@ impl App {
         } else {
             80
         });
+        if self.remote.is_some() {
+            delay = delay.min(Duration::from_millis(22));
+        }
         if let Some(at) = self.prepare_at {
             delay = delay.min(at.saturating_duration_since(Instant::now()));
         }

@@ -9,6 +9,7 @@ pub enum Focus {
     Outline,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Layout {
     Leaf(usize),
     Pair {

@@ -201,6 +201,19 @@ impl Library {
             self.bytes -= old.cost;
         }
     }
+    pub fn invalidate_asset(&mut self, path: &Path) {
+        let old: Vec<_> = self
+            .cache
+            .iter()
+            .filter_map(|(k, b)| b.borrow().assets().any(|p| p == path).then_some(k.clone()))
+            .collect();
+        for k in old {
+            if let Some(view) = self.cache.pop(&k) {
+                self.bytes -= view.borrow().cost;
+                view.borrow_mut().cached = None;
+            }
+        }
+    }
     pub fn busy(&self) -> bool {
         !self.pending.is_empty()
     }

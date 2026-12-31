@@ -1,4 +1,8 @@
 use super::{Action, Choice};
+use crate::workspace::{
+    Request, mount,
+    picker::{self as bridge, Query},
+};
 use crate::{rich, tree};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use pt_render::navigation::{Catalog, Kind};
@@ -19,6 +23,13 @@ use std::{
 const COLORS: &str = "--color=hl:#2eb3df,hl+:#10dfca,fg:#c0caf5,fg+:#c0caf5,pointer:#49dcf2,marker:#1fc7ab,info:#3c9892,spinner:#30ed43,header:#089660,prompt:#7dcfff";
 
 fn prompt(root: &Path, action: Action) -> String {
+    if let Some(m) = mount(root) {
+        return format!(
+            "{}:{}/",
+            m.name.lock().unwrap(),
+            rich::clean(&m.remote(root).to_string_lossy()).trim_end_matches('/')
+        );
+    }
     let home = env::var_os("HOME");
     let path = home
         .and_then(|h| root.strip_prefix(h).ok())
@@ -53,44 +64,16 @@ fn decode(encoded: &[u8]) -> io::Result<PathBuf> {
 }
 
 fn rg(root: &Path, query: Option<&OsStr>, out: &mut impl Write) -> io::Result<()> {
-    let mut cmd = Command::new("rg");
-    cmd.current_dir(root)
-        .args(["--hidden", "--null", "--color=never", "--no-config"]);
-    for pattern in [
-        "!.git",
-        "!.jj",
-        "!.venv",
-        "!node_modules",
-        "!target",
-        "!.cache",
-        "!__pycache__",
-    ] {
-        cmd.args(["-g", pattern]);
-    }
-    if let Some(q) = query {
-        cmd.args([
-            "--smart-case",
-            "--line-number",
-            "--column",
-            "--no-heading",
-            "--",
-        ])
-        .arg(q)
-        .arg(".");
-    } else {
-        cmd.arg("--files");
-    }
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let mut input = BufReader::new(child.stdout.take().unwrap());
-    let result = read_rows(&mut input, query.is_some(), out);
-    if result.is_err() {
-        let _ = child.kill();
-    }
-    child.wait()?;
-    result
+    crate::search::rg(root, query, |r| {
+        read_rows(&mut BufReader::new(r), query.is_some(), out)
+    })
 }
 
-fn read_rows(input: &mut impl BufRead, matches: bool, out: &mut impl Write) -> io::Result<()> {
+pub(crate) fn read_rows(
+    input: &mut impl BufRead,
+    matches: bool,
+    out: &mut impl Write,
+) -> io::Result<()> {
     let mut path = vec![];
     let mut text = vec![];
     loop {
@@ -126,6 +109,9 @@ fn read_rows(input: &mut impl BufRead, matches: bool, out: &mut impl Write) -> i
 
 pub fn grep(query: Option<OsString>) -> io::Result<()> {
     if let Some(q) = query.filter(|s| !s.is_empty()) {
+        if bridge::run(Query::Grep(q.to_string_lossy().into_owned()))? {
+            return Ok(());
+        }
         rg(
             Path::new("."),
             Some(&q),
@@ -141,6 +127,16 @@ pub fn preview(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
         .next()
         .and_then(|s| s.to_str()?.parse::<usize>().ok())
         .unwrap_or(0);
+    if bridge::run(Query::Preview(
+        path.clone(),
+        line,
+        env::var("FZF_PREVIEW_LINES")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(24),
+    ))? {
+        return Ok(());
+    }
     for name in ["bat", "batcat"] {
         let mut cmd = Command::new(name);
         cmd.args([
@@ -183,6 +179,7 @@ pub fn run<'a>(
     buffers: impl Iterator<Item = &'a Path>,
     anchors: &Catalog,
 ) -> io::Result<Option<Choice>> {
+    let remote = mount(root);
     let mut fzf = Command::new("fzf");
     fzf.current_dir(root)
         .env("PTV_EXE", env::current_exe()?)
@@ -202,11 +199,15 @@ pub fn run<'a>(
             },
             "--preview",
             r#"exec "$PTV_EXE" --picker-preview {1} {2}"#,
-            if crossterm::terminal::size().is_ok_and(|(w, _)| w < 94) {
-                "--preview-window=down,52%,border-top,+{2}-/2"
-            } else {
-                "--preview-window=right,59%,border-left,+{2}-/2"
-            },
+            &format!(
+                "--preview-window={}{}",
+                if crossterm::terminal::size().is_ok_and(|(w, _)| w < 94) {
+                    "down,52%,border-top"
+                } else {
+                    "right,59%,border-left"
+                },
+                if remote.is_some() { "" } else { ",+{2}-/2" }
+            ),
             "--prompt",
             &prompt(root, action),
         ])
@@ -240,9 +241,28 @@ pub fn run<'a>(
             r#"change:reload:sleep 0.05; exec "$PTV_EXE" --picker-grep {q}"#,
         ]);
     }
+    let _bridge = remote
+        .as_ref()
+        .map(|m| bridge::attach(m.clone(), root, &mut fzf))
+        .transpose()?;
     let mut picker = fzf.spawn()?;
     let mut input = BufWriter::new(picker.stdin.take().unwrap());
     let result = match action {
+        Action::Files if remote.is_some() => {
+            let m = remote.unwrap();
+            let rx = m.link.submit(Request::Search(m.remote(root), None));
+            // Esc should still work while the host is scanning a large tree.
+            loop {
+                match rx.recv_timeout(std::time::Duration::from_millis(30)) {
+                    Ok(reply) => break bridge::rows(reply, false, &mut input),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        break Err(io::Error::other(" Offline"));
+                    }
+                    Err(_) if picker.try_wait()?.is_some() => return Ok(None),
+                    Err(_) => (),
+                }
+            }
+        }
         Action::Files => rg(root, None, &mut input),
         Action::Buffers => buffers
             .enumerate()
@@ -250,7 +270,8 @@ pub fn run<'a>(
                 let marker = if p == file { "%" } else { " " };
                 row(
                     &mut input,
-                    p.strip_prefix(root).unwrap_or(p),
+                    p.strip_prefix(root)
+                        .unwrap_or(&crate::workspace::display(p)),
                     0,
                     &format!("{:>3} {marker}  ", i + 1),
                     "",
@@ -258,7 +279,7 @@ pub fn run<'a>(
             })
             .and_then(|()| input.flush()),
         Action::Anchors => {
-            let path = B64.encode(file.as_os_str().as_bytes());
+            let path = B64.encode(crate::workspace::display(file).as_os_str().as_bytes());
             anchors
                 .entries()
                 .iter()
@@ -280,7 +301,7 @@ pub fn run<'a>(
                 .and_then(|()| input.flush())
         }
         Action::Text => Ok(()),
-        Action::Editor => unreachable!(),
+        Action::Editor | Action::RemoteEditor | Action::Merge => unreachable!(),
     };
     drop(input);
     if let Err(e) = result
@@ -314,7 +335,11 @@ pub fn run<'a>(
             .ok_or_else(|| io::Error::other("Invalid anchor"))?;
         return Ok(Some(Choice::Anchor(entry.id.clone())));
     }
-    Ok(Some(Choice::File(root.join(file), line)))
+    let choice = match mount(root) {
+        Some(m) => m.resolve(root, &file),
+        None => root.join(file),
+    };
+    Ok(Some(Choice::File(choice, line)))
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Stamp(u64, u64, i64, i64, i64, i64);
 pub fn stamp(p: &Path) -> Option<Stamp> {
     let m = fs::metadata(p).ok()?;
@@ -92,7 +92,7 @@ impl Doc {
     pub fn empty(root: &Path) -> Self {
         Self::parse(root.join(""), "".into(), None)
     }
-    fn parse(path: PathBuf, text: Arc<str>, stamp: Option<Stamp>) -> Self {
+    pub(crate) fn parse(path: PathBuf, text: Arc<str>, stamp: Option<Stamp>) -> Self {
         let md = path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
             matches!(
                 s.to_ascii_lowercase().as_str(),

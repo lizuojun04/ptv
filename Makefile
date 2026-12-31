@@ -3,7 +3,7 @@ TRIPLE ?= x86_64-unknown-linux-musl
 BINARY = target/$(TRIPLE)/release/ptv
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER := rust-lld
 
-.PHONY: release install check smoke
+.PHONY: release install check smoke remote-smoke
 release:
 	cargo build --locked --release --target $(TRIPLE)
 	readelf -d $(BINARY) > target/$(TRIPLE)/release/ptv.dynamic
@@ -20,3 +20,7 @@ check:
 smoke: release
 	python3 tests/terminal.py $(BINARY)
 	python3 tests/picker.py $(BINARY)
+
+remote-smoke: release
+	python3 tests/workspace.py $(BINARY)
+	python3 tests/peers.py $(BINARY)

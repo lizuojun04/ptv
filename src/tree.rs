@@ -1,4 +1,6 @@
-mod git;
+pub(crate) mod git;
+mod remote;
+use crate::workspace;
 use crate::{
     clip,
     doc::{Stamp, stamp},
@@ -47,14 +49,16 @@ struct Node {
     depth: usize,
 }
 pub struct Tree {
+    remote: remote::Remote,
+    pub error: Option<String>,
     git: git::Git,
     pub root: PathBuf,
     nodes: Vec<Node>,
     listed: Vec<(PathBuf, Option<Stamp>)>,
     rows: Vec<usize>,
-    show_ignored: bool,
-    show_hidden: bool,
-    expanded: HashSet<PathBuf>,
+    pub(crate) show_ignored: bool,
+    pub(crate) show_hidden: bool,
+    pub(crate) expanded: HashSet<PathBuf>,
     idx: usize,
     pub clipboard: Option<(PathBuf, bool)>,
     pub visible: bool,
@@ -62,12 +66,7 @@ pub struct Tree {
 pub fn name(p: &Path) -> String {
     rich::clean(&p.file_name().unwrap_or_default().to_string_lossy()).replace('\n', "⏎")
 }
-fn list(
-    root: &Path,
-    depth: usize,
-    expanded: &HashSet<PathBuf>,
-    nodes: &mut Vec<Node>,
-) -> io::Result<()> {
+pub fn entries(root: &Path) -> io::Result<Vec<(PathBuf, bool)>> {
     let mut entries = fs::read_dir(root)?
         .filter_map(Result::ok)
         .map(|e| {
@@ -78,13 +77,21 @@ fn list(
         })
         .collect::<Vec<_>>();
     entries.sort_unstable();
-    for (file, _, path) in entries {
+    Ok(entries.into_iter().map(|(file, _, p)| (p, !file)).collect())
+}
+fn list(
+    root: &Path,
+    depth: usize,
+    expanded: &HashSet<PathBuf>,
+    nodes: &mut Vec<Node>,
+) -> io::Result<()> {
+    for (path, dir) in entries(root)? {
         nodes.push(Node {
-            dir: !file,
+            dir,
             depth,
             path: path.clone(),
         });
-        if !file && expanded.contains(&path) {
+        if dir && expanded.contains(&path) {
             list(&path, depth + 1, expanded, nodes)?
         }
     }
@@ -95,6 +102,8 @@ impl Tree {
         Self {
             root,
             nodes: vec![],
+            remote: remote::Remote::default(),
+            error: None,
             listed: vec![],
             rows: vec![],
             show_ignored: false,
@@ -107,6 +116,9 @@ impl Tree {
         }
     }
     pub fn poll(&mut self) -> bool {
+        if let Some(m) = workspace::mount(&self.root) {
+            return self.update_remote(m);
+        }
         if !self.git.poll() {
             return false;
         }
@@ -114,6 +126,10 @@ impl Tree {
         true
     }
     pub fn refresh_git(&mut self) {
+        if let Some(m) = workspace::mount(&self.root) {
+            self.remote.git(&m, &self.root);
+            return;
+        }
         self.git.refresh(&self.root);
     }
     pub fn toggle_hidden(&mut self) {
@@ -162,11 +178,20 @@ impl Tree {
     pub fn selected(&self) -> Option<&Path> {
         self.node(self.idx).map(|e| e.path.as_path())
     }
+    pub fn selected_file(&self) -> Option<&Path> {
+        self.node(self.idx)
+            .filter(|n| !n.dir)
+            .map(|n| n.path.as_path())
+    }
+    pub fn contains(&self, path: &Path) -> bool {
+        self.nodes.iter().any(|n| n.path == path) || path.symlink_metadata().is_ok()
+    }
     pub fn path_text(&self, key: char) -> Option<String> {
         let path = self.selected()?;
+        let full = workspace::display(path);
         let value = match key {
-            'c' => path.as_os_str(),
-            'd' => path.parent()?.as_os_str(),
+            'c' => full.as_os_str(),
+            'd' => full.parent()?.as_os_str(),
             'f' => path.file_name()?,
             'n' => path.file_stem()?,
             'r' => path.strip_prefix(&self.root).ok()?.as_os_str(),
@@ -176,7 +201,11 @@ impl Tree {
     }
     pub fn target(&self) -> &Path {
         let p = self.selected().unwrap_or(&self.root);
-        if p.is_dir() { p } else { p.parent().unwrap() }
+        if self.node(self.idx).is_none_or(|n| n.dir) {
+            p
+        } else {
+            p.parent().unwrap()
+        }
     }
     pub fn sync(&mut self) -> io::Result<()> {
         if self.listed.is_empty() || self.listed.iter().any(|(p, old)| stamp(p) != *old) {
@@ -186,6 +215,10 @@ impl Tree {
         Ok(())
     }
     pub fn refresh(&mut self, focus: Option<&Path>) -> io::Result<()> {
+        if let Some(m) = workspace::mount(&self.root) {
+            self.request(&m, focus);
+            return Ok(());
+        }
         let focus = focus.or_else(|| self.selected()).map(Path::to_owned);
         let mut nodes = vec![];
         self.expanded.retain(|p| p.is_dir());
@@ -211,6 +244,7 @@ impl Tree {
         self.refresh(Some(path))
     }
     pub fn step(&mut self, n: isize) {
+        self.remote.focus = None;
         self.idx = self
             .idx
             .saturating_add_signed(n)
@@ -220,7 +254,7 @@ impl Tree {
         let Some(path) = self.selected().map(Path::to_owned) else {
             return Ok(None);
         };
-        if !path.is_dir() {
+        if self.selected_file().is_some() {
             return Ok(Some(path));
         }
         if self.expanded.insert(path.clone()) {
@@ -245,6 +279,9 @@ impl Tree {
                 return self.refresh(Some(parent));
             }
         }
+        if workspace::mount(&self.root).is_some_and(|m| m.root == self.root) {
+            return Ok(());
+        }
         if let Some(parent) = self.root.parent() {
             self.change_root(parent.to_owned())?;
         }
@@ -257,6 +294,9 @@ impl Tree {
         Ok(())
     }
     fn change_root(&mut self, root: PathBuf) -> io::Result<()> {
+        if let Some(m) = workspace::mount(&root) {
+            m.ensure_dir(&root)?;
+        }
         let mut next = Self::new(root, self.visible);
         next.show_ignored = self.show_ignored;
         next.show_hidden = self.show_hidden;
@@ -270,7 +310,14 @@ impl Tree {
             return;
         }
         let row = |y| Rect::new(rect.x, rect.y + y, rect.width, 1);
-        let title = format!("󰉋  {}", self.root.display());
+        let base = workspace::mount(&self.root).map_or_else(
+            || PathBuf::from(std::env::var_os("HOME").unwrap()),
+            |m| m.home.clone(),
+        );
+        let title = format!(
+            " 󰉋  {}",
+            crate::host::short(&workspace::display(&self.root), &base)
+        );
         f.render_widget(
             clip(rich::clean(&title), rect.width, true)
                 .fg(palette::SAPPHIRE)

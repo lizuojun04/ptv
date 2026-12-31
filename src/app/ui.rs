@@ -36,7 +36,9 @@ fn top_label(f: &mut Frame, r: Rect, s: &str) {
 }
 impl App {
     fn tabs(&self, f: &mut Frame, bar: Rect) {
-        top_label(f, self.left, "  File explorer");
+        if self.sidebar.is_none() {
+            top_label(f, self.left, "  File explorer");
+        }
         top_label(f, self.right, "  Outline");
         let mut items = vec![];
         let mut width = 0;
@@ -139,6 +141,7 @@ impl App {
             format!("VISUAL · {}", page.reader.selected().len())
         } else {
             match self.focus {
+                Focus::Tree if self.hosts_active() => "HOSTS",
                 Focus::Tree => "FILES",
                 Focus::Outline => "OUTLINE",
                 _ if page.reader.cursor().is_some() => "BLOCK",
@@ -146,8 +149,14 @@ impl App {
             }
             .to_owned()
         };
+        let mode = if let Some(r) = &self.remote {
+            format!("{}   {}", mode, r.session.status(&doc.path, self.editing()))
+        } else {
+            mode
+        };
         let left = if let Some((prompt, txt)) = &self.prompt {
             let label = match prompt {
+                Prompt::Host(cmd) => cmd.label(),
                 Prompt::Rename(_) => "Rename".into(),
                 Prompt::Create(_) => "Create · end with / for directory".into(),
                 Prompt::Delete(p) => format!("Delete {}?  y/N", tree::name(p)),
@@ -173,11 +182,12 @@ impl App {
                 }
             } else {
                 match self.focus {
+                    Focus::Tree if self.hosts_active()=>"Enter open  n new  r rename  d remove  a manage  x disconnect  H hive  Tab files",
                     Focus::Tree if self.prefix == "c" => {
                         "c path   d directory   f filename   n stem   r relative"
                     }
                     Focus::Tree => {
-                        "h/l folder   s root   . hidden   I ignored   y/x/p   Y/X cancel   ? help"
+                        "Tab hosts   h/l folder   s root   . hidden   I ignored   y/x/p   Y/X cancel   ? help"
                     }
                     Focus::Outline => "j/k move   h/l fold   Tab preview   o/Enter jump",
                     _ if page.reader.origin().is_some() => {
@@ -260,7 +270,12 @@ impl App {
             ),
             ("F   Space fa", "Follow visible link / find anchor"),
             ("Read   s / Enter", "File source / fold HTML details"),
+            ("SSH   Space E / c", "Remote editor / resolve conflict"),
             ("Ctrl+o   Ctrl+i / Tab", "Older / newer jump"),
+            (
+                "Space h / a / Tab",
+                "Hosts / manage hosts / switch to files",
+            ),
             ("Space e / o", "File explorer / Outline"),
             ("Space j/k   Space w", "Next / previous tab · close tab"),
             ("Space ff / fb / fl", "Find files / buffers / live grep"),
@@ -376,7 +391,8 @@ impl App {
                 .chain(self.pages.values().flat_map(|p| p.assets()))
                 .chain(v.assets())
                 .collect();
-            self.watch.track(tracked, vec![]);
+            self.track(tracked, vec![]);
+            let v = self.preview.as_mut().unwrap();
             v.draw(f, &mut self.library, images);
             if self
                 .hints
@@ -420,8 +436,13 @@ impl App {
             .arrange(Rect::new(x, 1, w, h), &mut self.pages, &mut seps);
         self.tabs(f, Rect::new(x, 0, w, 1));
         if tree > 0 {
-            self.tree
-                .draw(f, self.left, self.focus == Focus::Tree, &self.doc().path);
+            let files = self.draw_hosts(f);
+            self.tree.draw(
+                f,
+                files,
+                self.focus == Focus::Tree && !self.hosts_active(),
+                &self.doc().path,
+            );
             rule(f, Rect::new(tree, 0, 1, h + 1), true)
         }
         if outline > 0 {
@@ -485,7 +506,7 @@ impl App {
                 .filter(|(id, _)| **id != 0)
                 .map(|(_, d)| d.path.clone()),
         );
-        self.watch.track(
+        self.track(
             assets,
             if tree > 0 {
                 self.tree.dirs().cloned().collect()
@@ -537,6 +558,12 @@ impl App {
         }
         if let Some(hints) = &self.hints {
             hints.draw(f.buffer_mut(), self.page().rect.right());
+        }
+        if self.remote.as_ref().is_some_and(|r| r.panel) {
+            images.clear();
+            self.draw_conflict(f);
+        } else if self.draw_hive(f) || self.draw_manager(f) {
+            images.clear()
         }
         if self.help {
             images.clear();

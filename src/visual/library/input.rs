@@ -11,6 +11,7 @@ pub(super) fn web(src: &str) -> bool {
 pub(crate) struct Media {
     pub path: PathBuf,
     _cache: Option<TempPath>,
+    pub stream: Option<crate::workspace::media::Stream>,
 }
 fn read_error(error: std::io::Error) -> &'static str {
     use std::io::ErrorKind;
@@ -49,6 +50,7 @@ pub(super) fn media(dir: &Path, src: &str) -> Result<Media, &'static str> {
         return Ok(Media {
             path: cache.to_path_buf(),
             _cache: Some(cache),
+            stream: None,
         });
     }
     if let Some((head, data)) = src
@@ -67,13 +69,38 @@ pub(super) fn media(dir: &Path, src: &str) -> Result<Media, &'static str> {
         return Ok(Media {
             path: cache.to_path_buf(),
             _cache: Some(cache),
+            stream: None,
         });
     }
     let path = local(dir, src).ok_or("[Invalid path]")?;
+    if let Some(m) = crate::workspace::mount(dir) {
+        let input = m.source(&path).map_err(read_error)?;
+        if pt_render::motion(src) == Some(Motion::Video) {
+            let stream = crate::workspace::media::Stream::new(input).map_err(read_error)?;
+            return Ok(Media {
+                path: stream.url.clone(),
+                _cache: None,
+                stream: Some(stream),
+            });
+        }
+        if input.size > 128 * 1024 * 1024 {
+            return Err("[Image too large]");
+        }
+        let temp = input.download().map_err(read_error)?;
+        return Ok(Media {
+            path: temp.to_path_buf(),
+            _cache: Some(temp),
+            stream: None,
+        });
+    }
     if !path.metadata().map_err(read_error)?.is_file() {
         return Err("[Not a file]");
     }
-    Ok(Media { path, _cache: None })
+    Ok(Media {
+        path,
+        _cache: None,
+        stream: None,
+    })
 }
 
 pub(super) fn local(dir: &Path, src: &str) -> Option<PathBuf> {
@@ -89,6 +116,9 @@ pub(super) fn local(dir: &Path, src: &str) -> Option<PathBuf> {
     let name = percent_encoding::percent_decode_str(raw)
         .decode_utf8()
         .ok()?;
+    if let Some(m) = crate::workspace::mount(dir) {
+        return Some(m.resolve(dir, Path::new(name.as_ref())));
+    }
     let path = if let Some(rel) = name.strip_prefix("~/") {
         PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rel)
     } else {
@@ -136,8 +166,10 @@ pub(super) fn load(
         {
             measured(update);
         }
-        fs::File::open(&input.path).map_err(read_error)?;
-        let out = player::ffmpeg()
+        if input.stream.is_none() {
+            fs::File::open(&input.path).map_err(read_error)?;
+        }
+        let out = player::ffmpeg(&input.path)
             .arg("-i")
             .arg(&input.path)
             .args([

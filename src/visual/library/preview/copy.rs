@@ -124,7 +124,9 @@ fn selection(
     let (target, motion) = match diagram.copy(action, frame)? {
         Payload::Text(text) if picture => {
             let path = match local(dir, text) {
-                Some(p) => std::path::absolute(p)?.to_string_lossy().into_owned(),
+                Some(p) => crate::workspace::display(&std::path::absolute(p)?)
+                    .to_string_lossy()
+                    .into_owned(),
                 None => text.into(),
             };
             return Ok((Copy::Text(path), "Copied path"));
@@ -142,7 +144,19 @@ fn selection(
     };
     let video = motion == Some(Motion::Video);
     let content = if let Some(path) = local(dir, target) {
-        if video {
+        if crate::workspace::mount(dir).is_some() {
+            let file = file.ok_or_else(|| Error::other("Remote file not ready"))?;
+            let name = original_name(target);
+            if let Some(stream) = &file.stream {
+                if stream.source.size > 256 * 1024 * 1024 {
+                    return Err(Error::other("Video exceeds 256 MiB cache"));
+                }
+                let complete = stream.source.download()?;
+                Copy::Video(persist_video(&complete, &name, &cache_dir()?)?)
+            } else {
+                Copy::Original(name, fs::read(&file.path)?)
+            }
+        } else if video {
             Copy::Video(path)
         } else {
             Copy::File(path)

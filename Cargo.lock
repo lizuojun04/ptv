@@ -546,6 +546,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
 name = "harfrust"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1247,7 +1253,10 @@ name = "ptv"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bincode",
  "crossterm",
+ "flate2",
+ "glob",
  "image",
  "inotify",
  "lru",
@@ -1257,6 +1266,7 @@ dependencies = [
  "ratatui",
  "rmpv",
  "rustix 1.1.7",
+ "serde",
  "serde_json",
  "shell-words",
  "similar",

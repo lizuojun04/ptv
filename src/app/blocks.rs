@@ -21,6 +21,9 @@ impl App {
             self.reload(id)?;
             return Ok(());
         };
+        if let Some(r) = &mut self.remote {
+            r.session.capture(&self.docs[&id].path)?;
+        }
         let old = self.doc().text.clone();
         let mut history = self.histories.remove(&id).unwrap_or_default();
         self.reload(id)?;
@@ -48,6 +51,9 @@ impl App {
         let id = self.id();
         let blocks = self.page().reader.selected();
         let doc = &self.docs[&id];
+        if key != 'y' {
+            self.editable(&doc.path)?;
+        }
         let (edit, step) = match key {
             'y' | 'd' => {
                 let text = doc.selection_text(&blocks);

@@ -44,7 +44,28 @@ impl App {
         if self.editing() {
             return self.editor.as_mut().unwrap().key(k);
         }
+        if self.interrupt_host(k) {
+            return Ok(());
+        }
+        if self.hive_key(key) {
+            return Ok(());
+        }
         self.notice.clear();
+        if self.remote.as_ref().is_some_and(|r| r.panel) {
+            return self.conflict_key(key);
+        }
+        if self.prompt.is_none() && self.manager_key(k) {
+            return Ok(());
+        }
+        if self.remote.is_some()
+            && ((key == Char('E') && k.modifiers.contains(Mods::CONTROL))
+                || (key == Char('e') && k.modifiers.contains(Mods::CONTROL | Mods::SHIFT)))
+        {
+            if self.editor_file() != self.root() {
+                self.action = Some(Action::RemoteEditor)
+            }
+            return Ok(());
+        }
         if let Some(hints) = self.hints.take() {
             self.hint_key(hints, k);
             return Ok(());
@@ -100,6 +121,14 @@ impl App {
         match prefix.as_str() {
             " " => {
                 match key {
+                    Char('c') if self.remote.is_some() => {
+                        self.remote.as_mut().unwrap().dismissed = false;
+                        self.host_tick();
+                    }
+                    Char('E') if self.remote.is_some() && self.editor_file() != self.root() => {
+                        self.action = Some(Action::RemoteEditor)
+                    }
+                    Char('h') => self.focus_hosts()?,
                     Char('e') => self.toggle_tree()?,
                     Char('o') => self.toggle_outline(),
                     Char('f') => self.prefix(" f"),
@@ -205,8 +234,11 @@ impl App {
         if k.modifiers.contains(Mods::CONTROL) {
             match key {
                 Char('w') => self.prefix("^W"),
-                Char('e') if self.id() != 0 || self.tree.selected().is_some_and(Path::is_file) => {
-                    self.action = Some(Action::Editor)
+                Char('e') if self.id() != 0 || self.tree.selected_file().is_some() => {
+                    let path = self.editor_file().to_owned();
+                    if !self.fetch(&path, workspace::Destination::Editor)? {
+                        self.action = Some(Action::Editor)
+                    }
                 }
                 Char('c') => self.exit = true,
                 Char('r')
@@ -220,6 +252,13 @@ impl App {
                 _ => (),
             }
             return Ok(());
+        }
+        if self.focus == Focus::Tree
+            && self.sidebar.is_some()
+            && (matches!(key, Tab | BackTab)
+                || self.hosts_active() && !matches!(key, Char(' ' | '?' | 'Q')))
+        {
+            return self.hosts_key(key);
         }
         match key {
             Char(' ') => self.prefix(" "),
@@ -384,7 +423,7 @@ impl App {
                 if let Some((src, cut)) = self.tree.clipboard.clone() {
                     let dir = self.tree.target().to_owned();
                     let dst = dir.join(src.file_name().unwrap());
-                    if dst.symlink_metadata().is_ok() {
+                    if self.tree.contains(&dst) {
                         self.prompt = Some((Prompt::Paste(src, cut, dir), tree::name(&dst)))
                     } else {
                         self.transfer(src, dst, cut)?
@@ -419,40 +458,48 @@ impl App {
         Ok(())
     }
     fn transfer(&mut self, src: PathBuf, dest: PathBuf, cut: bool) -> io::Result<()> {
+        if self.remote.is_some() {
+            return self.queue_change(crate::workspace::Operation::Move(src, dest, cut));
+        }
         tree::transfer(&src, &dest, cut)?;
         if cut {
-            for (&id, doc) in &mut self.docs {
-                if let Ok(tail) = doc.path.strip_prefix(&src) {
-                    let target = if tail.as_os_str().is_empty() {
-                        dest.clone()
-                    } else {
-                        dest.join(tail)
-                    };
-                    let next = Doc::load(target)?;
-                    if next.text != doc.text {
-                        self.histories.remove(&id);
-                    }
-                    *doc = next;
-                }
-            }
-            for page in self.pages.values_mut() {
-                page.reset()
-            }
-            self.outline.reset();
-            self.track_heading();
+            self.moved_files(&src, &dest)?;
             self.tree.clipboard = None
         }
         self.tree.refresh(Some(&dest))
     }
+    pub(super) fn moved_files(&mut self, src: &Path, dest: &Path) -> io::Result<()> {
+        for (&id, doc) in &mut self.docs {
+            if let Ok(tail) = doc.path.strip_prefix(src) {
+                let target = if tail.as_os_str().is_empty() {
+                    dest.to_owned()
+                } else {
+                    dest.join(tail)
+                };
+                let next = Doc::load(target)?;
+                if next.text != doc.text {
+                    self.histories.remove(&id);
+                }
+                *doc = next;
+            }
+        }
+        for page in self.pages.values_mut() {
+            page.reset()
+        }
+        self.outline.reset();
+        self.track_heading();
+        Ok(())
+    }
     fn prompt_key(&mut self, k: KeyEvent) -> io::Result<()> {
         let (what, text) = self.prompt.as_mut().unwrap();
+        let confirm = matches!(
+            what,
+            Prompt::Delete(_)
+                | Prompt::Host(windows::Command::Delete(..) | windows::Command::Disconnect(_))
+        );
         match k.code {
-            Esc => {
-                self.prompt = None;
-                return Ok(());
-            }
-            Char('y' | 'Y') if matches!(what, Prompt::Delete(_)) => (),
-            _ if matches!(what, Prompt::Delete(_)) => {
+            Char('y' | 'Y') if confirm => {}
+            key if key == Esc || confirm => {
                 self.prompt = None;
                 return Ok(());
             }
@@ -468,11 +515,14 @@ impl App {
                 text.pop();
                 return Ok(());
             }
-            Enter if !text.is_empty() => (),
+            Enter
+                if !text.is_empty()
+                    || matches!(what, Prompt::Host(windows::Command::Rename(..))) => {}
             _ => return Ok(()),
         }
         let (op, text) = self.prompt.take().unwrap();
         match op {
+            Prompt::Host(cmd) => self.hosts_command(cmd, text)?,
             Prompt::Rename(p) => {
                 let dest = p.parent().unwrap().join(text);
                 self.transfer(p, dest, true)?
@@ -480,6 +530,12 @@ impl App {
             Prompt::Paste(p, cut, dir) => self.transfer(p, dir.join(text), cut)?,
             Prompt::Create(dir) => {
                 let dst = dir.join(&text);
+                if self.remote.is_some() {
+                    return self.queue_change(crate::workspace::Operation::Create(
+                        dst,
+                        text.ends_with('/'),
+                    ));
+                }
                 tree::check_destination(&dst)?;
                 if text.ends_with('/') {
                     fs::create_dir_all(&dst)?
@@ -490,6 +546,9 @@ impl App {
                 self.tree.reveal(&dst)?
             }
             Prompt::Delete(path) => {
+                if self.remote.is_some() {
+                    return self.queue_change(crate::workspace::Operation::Delete(path));
+                }
                 if path.is_symlink() || !path.is_dir() {
                     fs::remove_file(&path)?
                 } else {

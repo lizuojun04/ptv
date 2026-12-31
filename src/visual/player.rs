@@ -59,20 +59,33 @@ use std::{
 };
 
 // Never let an embedded playlist redirect FFmpeg to another file or URL.
-fn decoder(cmd: &str) -> Command {
+fn decoder(cmd: &str, file: &Path) -> Command {
     let mut c = Command::new(cmd);
+    let streaming = file
+        .as_os_str()
+        .as_encoded_bytes()
+        .starts_with(b"http://127.0.0.1:");
+    if streaming {
+        c.env_remove("http_proxy")
+            .env_remove("HTTP_PROXY")
+            .env("no_proxy", "127.0.0.1");
+    }
     c.stdin(Stdio::null()).stderr(Stdio::null()).args([
         "-v",
         "error",
         "-protocol_whitelist",
-        "file,pipe",
+        if streaming {
+            "http,tcp,pipe"
+        } else {
+            "file,pipe"
+        },
         "-format_whitelist",
         "mov,matroska,webm,avi,gif,mpeg,mpegts,flv,asf,ogg",
     ]);
     c
 }
-pub(super) fn ffmpeg() -> Command {
-    let mut c = decoder("ffmpeg");
+pub(super) fn ffmpeg(file: &Path) -> Command {
+    let mut c = decoder("ffmpeg", file);
     c.args(["-nostdin", "-threads", "2", "-filter_threads", "1"]);
     c
 }
@@ -103,7 +116,7 @@ fn poster(stream: &serde_json::Value) -> Option<(u32, u32)> {
 }
 
 pub(super) fn probe(file: &Path) -> Probe {
-    let Some(data) = decoder("ffprobe")
+    let Some(data) = decoder("ffprobe", file)
         .args([
             "-select_streams",
             "V:0",
@@ -195,7 +208,7 @@ impl Player {
     }
     fn start(&mut self) -> io::Result<()> {
         self.pipe = None;
-        let mut c = ffmpeg();
+        let mut c = ffmpeg(&self.file.path);
         if self.kind == Motion::Gif {
             c.args(["-stream_loop", "-1"]);
         }

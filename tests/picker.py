@@ -28,7 +28,7 @@ def test(binary, width):
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 32, width, 0, 0))
             os.environ.update(TERM="xterm-256color", SHELL="/bin/sh",
                               FZF_DEFAULT_OPTS="--color=prompt:#07c5b4",
-                              XDG_CONFIG_HOME=folder, PTV_THEME="tide")
+                              PTV_HOME=folder + "/.ptv", XDG_CONFIG_HOME=folder, PTV_THEME="tide")
             for var in ["NO_COLOR", "FZF_DEFAULT_OPTS_FILE"]:
                 os.environ.pop(var, None)
             os.execl(binary, binary, "--blocks", "first.md")

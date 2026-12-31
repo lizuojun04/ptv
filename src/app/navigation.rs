@@ -84,7 +84,7 @@ impl App {
         }
         failed
     }
-    fn follow(&mut self, url: &str) -> io::Result<()> {
+    pub(super) fn follow(&mut self, url: &str) -> io::Result<()> {
         let target = navigation::target(url).ok_or_else(|| io::Error::other("Unsupported link"))?;
         let Target::Local { path, fragment } = target else {
             let child = Command::new("xdg-open")
@@ -106,7 +106,15 @@ impl App {
         let (id, loc) = if path.is_empty() {
             (self.id(), resolve(self.doc(), &fragment)?)
         } else {
-            let file = fs::canonicalize(self.doc().dir().join(path))?;
+            let local = if let Some(r) = &self.remote {
+                r.session.m.resolve(self.doc().dir(), Path::new(&path))
+            } else {
+                self.doc().dir().join(path)
+            };
+            if self.fetch(&local, workspace::Destination::Link(self.id(), url.into()))? {
+                return Ok(());
+            }
+            let file = fs::canonicalize(local)?;
             if let Some((&id, doc)) = self.docs.iter().find(|(_, doc)| doc.path == file) {
                 (id, resolve(doc, &fragment)?)
             } else {

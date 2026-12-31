@@ -16,7 +16,7 @@ pub(super) struct Outline {
     pub visible: bool,
     pub idx: usize,
     pub origin: Option<crate::page::Jump>,
-    folded: HashSet<usize>,
+    pub(crate) folded: HashSet<usize>,
     rows: Vec<Row>,
 }
 

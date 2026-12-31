@@ -24,7 +24,7 @@ def main(binary, vim_only=False):
         editor = root / "external"
         editor.write_text('#!/bin/sh\nprintf "print(1234567)\\n" > "$1.new" && mv "$1.new" "$1"\n')
         editor.chmod(0o700)
-        env = dict(os.environ, EDITOR=str(editor), XDG_CONFIG_HOME=folder, PTV_THEME="tide")
+        env = dict(os.environ, EDITOR=str(editor), PTV_HOME=folder + "/.ptv", XDG_CONFIG_HOME=folder, PTV_THEME="tide")
         if vim_only:
             tools = root / "bin"
             tools.mkdir()
@@ -162,7 +162,7 @@ endfunction
 autocmd VimLeave * call Finish()
 """)
         env = dict(os.environ, EDITOR=f"nvim -n -i NONE -u {config}", TERM="xterm-256color",
-                   XDG_CONFIG_HOME=folder, XDG_STATE_HOME=folder, XDG_DATA_HOME=folder,
+                   PTV_HOME=folder + "/.ptv", XDG_CONFIG_HOME=folder, XDG_STATE_HOME=folder, XDG_DATA_HOME=folder,
                    PTV_THEME="tide", LC_ALL="C")
         if warm:
             env.update(EDITOR="nvim", XDG_CACHE_HOME=folder)

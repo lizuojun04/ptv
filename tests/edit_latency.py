@@ -22,7 +22,7 @@ def measure(binary, legacy, count, delay):
                        "".join(f"## Heading{i}\n\nParagraph{i}\n\n" for i in range(2000)))
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 42, 129, 0, 0))
-        env = dict(os.environ, XDG_CONFIG_HOME=folder, PTV_THEME="tide")
+        env = dict(os.environ, PTV_HOME=folder + "/.ptv", XDG_CONFIG_HOME=folder, PTV_THEME="tide")
         proc = subprocess.Popen([binary, "--blocks", doc], env=env,
                                 stdin=slave, stdout=slave, stderr=slave)
 

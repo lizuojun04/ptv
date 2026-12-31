@@ -122,7 +122,7 @@ fn extent(doc: &Doc, i: usize, view: &View) -> Extent {
 pub struct Page {
     pub id: usize,
     pub reader: Reader,
-    history: HashMap<usize, Anchor>,
+    pub(crate) history: HashMap<usize, Anchor>,
     pub jumps: navigation::History,
     cache: LruCache<usize, Block>,
     file: file::FileView,
