@@ -4,6 +4,7 @@ mod insert;
 mod links;
 mod scroll;
 mod shortcuts;
+mod tree_find;
 use super::*;
 use crossterm::event::KeyCode;
 use ratatui::{Terminal, backend::TestBackend, style::Color};

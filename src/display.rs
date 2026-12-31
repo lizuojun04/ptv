@@ -96,6 +96,9 @@ impl Display {
         let viewport = frame.area();
         if self.last.area != viewport {
             self.last = Buffer::empty(viewport);
+        } else if let Some(areas) = app.paint_tree(&mut frame) {
+            self.update_regions(term, areas)?;
+            return Ok(None);
         } else if let Some(areas) = app.paint_selection(&mut frame) {
             self.update_regions(term, areas)?;
             return Ok(None);

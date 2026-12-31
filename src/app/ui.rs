@@ -149,12 +149,24 @@ impl App {
             }
             .to_owned()
         };
-        let mode = if let Some(r) = &self.remote {
-            format!("{}   {}", mode, r.session.status(&doc.path, self.editing()))
-        } else {
-            mode
-        };
-        let left = if let Some((prompt, txt)) = &self.prompt {
+        let searching = self.focus == Focus::Tree
+            && !self.hosts_active()
+            && self.tree.has_search()
+            && self.prefix != "c"
+            && self.prompt.is_none()
+            && self.picker.is_none()
+            && self.notice.is_empty();
+        let remote = self
+            .remote
+            .as_ref()
+            .map(|r| r.session.status(&doc.path, self.editing()));
+        let left = if searching {
+            let mut line = self.tree.find_bar(self.left.width);
+            if let Some(status) = remote {
+                line.push_span(format!("   {status}").fg(SUBTEXT0));
+            }
+            line
+        } else if let Some((prompt, txt)) = &self.prompt {
             let label = match prompt {
                 Prompt::Host(cmd) => cmd.label(),
                 Prompt::Rename(_) => "Rename".into(),
@@ -168,6 +180,11 @@ impl App {
                 "▏".fg(MINT),
             ])
         } else {
+            let mode = if let Some(status) = remote {
+                format!("{mode}   {status}")
+            } else {
+                mode
+            };
             let msg = if self.picker.is_some() {
                 "Choose a window · Esc cancel"
             } else if self.hints.is_some() {
@@ -187,7 +204,7 @@ impl App {
                         "c path   d directory   f filename   n stem   r relative"
                     }
                     Focus::Tree => {
-                        "Tab hosts   h/l folder   s root   . hidden   I ignored   y/x/p   Y/X cancel   ? help"
+                        "/ search   Tab hosts   h/l folder   s root   . hidden   I ignored   y/x/p   ? help"
                     }
                     Focus::Outline => "j/k move   h/l fold   Tab preview   o/Enter jump",
                     _ if page.reader.origin().is_some() => {
@@ -241,7 +258,10 @@ impl App {
             page.reader.current() + 1,
             doc.blocks.len()
         );
-        let right = if self.prompt.is_some() || !self.notice.is_empty() {
+        let right = if self.prompt.is_some()
+            || !self.notice.is_empty()
+            || searching && left.width() + info.len() > r.width as usize
+        {
             0
         } else {
             (Line::from(info.as_str()).width() as u16).min(r.width / 3)
@@ -317,6 +337,10 @@ impl App {
             ),
             ("a r y x p d", "New, rename, copy, cut, paste, delete"),
             ("Y / X", "Cancel pending copy or cut"),
+            (
+                "Files   /   n/N   Esc",
+                "Find in expanded tree · next/prev · clear",
+            ),
             ("Files   . / I", "Toggle dotfiles / Git-ignored entries"),
             (
                 "cc cd cf cn cr",
@@ -351,6 +375,34 @@ impl App {
         .then(|| Instant::now() + Duration::from_millis(12));
     }
 
+    fn draw_files(&self, f: &mut Frame) {
+        self.tree.draw(
+            f,
+            self.file_area,
+            self.focus == Focus::Tree && !self.hosts_active(),
+            &self.doc().path,
+        );
+    }
+    pub fn paint_tree(&mut self, f: &mut Frame) -> Option<[Rect; 2]> {
+        let area = f.area();
+        if !std::mem::take(&mut self.paint_files)
+            || self.left.is_empty()
+            || area.height < 4
+            || area.width < 12
+        {
+            return None;
+        }
+        let files = self.file_area;
+        let footer = Rect::new(0, area.bottom() - 1, area.width, 1);
+        f.render_widget(Clear, files);
+        f.render_widget(Clear, footer);
+        self.draw_files(f);
+        self.footer(f, footer);
+        for r in [files, footer] {
+            self.library.renderer.plugins().apply(f.buffer_mut(), r);
+        }
+        Some([files, footer])
+    }
     pub fn paint_selection(&mut self, f: &mut Frame) -> Option<[Rect; 3]> {
         let previous = self.selection_before.take()?;
         let area = f.area();
@@ -376,6 +428,7 @@ impl App {
 
     pub fn draw(&mut self, f: &mut Frame, images: &mut Vec<Placement>) {
         self.selection_before = None;
+        self.paint_files = false;
         self.page_mut().edit_rect = Rect::default();
         let area = f.area();
         if area.width < 12 || area.height < 4 {
@@ -436,13 +489,8 @@ impl App {
             .arrange(Rect::new(x, 1, w, h), &mut self.pages, &mut seps);
         self.tabs(f, Rect::new(x, 0, w, 1));
         if tree > 0 {
-            let files = self.draw_hosts(f);
-            self.tree.draw(
-                f,
-                files,
-                self.focus == Focus::Tree && !self.hosts_active(),
-                &self.doc().path,
-            );
+            self.file_area = self.draw_hosts(f);
+            self.draw_files(f);
             rule(f, Rect::new(tree, 0, 1, h + 1), true)
         }
         if outline > 0 {

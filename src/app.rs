@@ -48,6 +48,7 @@ pub struct App {
     tree: Tree,
     outline: Outline,
     left: Rect,
+    file_area: Rect,
     right: Rect,
     pub library: Library,
     preview: Option<Preview>,
@@ -63,6 +64,7 @@ pub struct App {
     prepare_at: Option<Instant>,
     pub grid_dirty: bool,
     selection_before: Option<pt_reader::Reader>,
+    paint_files: bool,
     since: Instant,
     repeat: usize,
     watch: Watch,
@@ -78,10 +80,9 @@ impl App {
     ) -> io::Result<Self> {
         let mut docs = BTreeMap::new();
         let mut next = 1;
-        let mut tree = Tree::new(root.clone(), paths.is_empty());
+        let tree = Tree::new(root.clone(), paths.is_empty());
         if paths.is_empty() {
             docs.insert(0, Doc::empty(&root));
-            tree.refresh(None)?
         }
         for path in paths {
             if docs.values().any(|d| d.path == path) {
@@ -110,6 +111,7 @@ impl App {
             tree,
             outline: Outline::default(),
             left: Rect::default(),
+            file_area: Rect::default(),
             right: Rect::default(),
             library: Library::configured(mode, plugins),
             preview: None,
@@ -122,6 +124,7 @@ impl App {
             prepare_at: None,
             grid_dirty: false,
             selection_before: None,
+            paint_files: false,
             since: Instant::now(),
             repeat: 0,
             watch: Watch::new(),
@@ -473,6 +476,9 @@ impl App {
             self.editor.as_mut().unwrap().paste(&s)?
         } else if let Some((_, s0)) = &mut self.prompt {
             s0.push_str(s.trim_end_matches(['\n', '\r']))
+        } else if self.tree.finding() {
+            self.tree.find_paste(&s);
+            self.paint_files = true;
         } else {
             self.manager_paste(&s)
         }
@@ -547,6 +553,7 @@ impl App {
             }
         }
         if redraw {
+            self.paint_files = false;
             self.selection_before = None;
         }
         redraw

@@ -40,6 +40,7 @@ impl App {
     }
     pub fn key(&mut self, k: KeyEvent) -> io::Result<()> {
         self.selection_before = None;
+        self.paint_files = false;
         let key = k.code;
         if self.editing() {
             return self.editor.as_mut().unwrap().key(k);
@@ -55,6 +56,11 @@ impl App {
             return self.conflict_key(key);
         }
         if self.prompt.is_none() && self.manager_key(k) {
+            return Ok(());
+        }
+        if self.tree.finding() {
+            self.tree.find_key(k);
+            self.paint_files = true;
             return Ok(());
         }
         if self.remote.is_some()
@@ -392,6 +398,15 @@ impl App {
         Ok(())
     }
     fn tree_key(&mut self, key: KeyCode, n: isize) -> io::Result<()> {
+        if key == Char('/') || self.tree.has_search() && matches!(key, Esc | Char('n' | 'N')) {
+            match key {
+                Char('/') => self.tree.begin_find(),
+                Esc => self.tree.clear_find(),
+                _ => self.tree.find_next(key == Char('N'), n as usize),
+            }
+            self.paint_files = true;
+            return Ok(());
+        }
         let p = self.tree.selected().map(Path::to_owned);
         match key {
             Esc | Char('q') => self.toggle_tree()?,

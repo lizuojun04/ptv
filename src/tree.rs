@@ -1,3 +1,4 @@
+mod find;
 pub(crate) mod git;
 mod remote;
 use crate::workspace;
@@ -49,6 +50,7 @@ struct Node {
     depth: usize,
 }
 pub struct Tree {
+    find: find::Find,
     remote: remote::Remote,
     pub error: Option<String>,
     git: git::Git,
@@ -64,7 +66,15 @@ pub struct Tree {
     pub visible: bool,
 }
 pub fn name(p: &Path) -> String {
-    rich::clean(&p.file_name().unwrap_or_default().to_string_lossy()).replace('\n', "⏎")
+    label(p.file_name().unwrap_or_default()).into_owned()
+}
+fn label(file: &std::ffi::OsStr) -> std::borrow::Cow<'_, str> {
+    let text = file.to_string_lossy();
+    if text.chars().any(char::is_control) {
+        rich::clean(&text).replace('\n', "⏎").into()
+    } else {
+        text
+    }
 }
 pub fn entries(root: &Path) -> io::Result<Vec<(PathBuf, bool)>> {
     let mut entries = fs::read_dir(root)?
@@ -73,11 +83,14 @@ pub fn entries(root: &Path) -> io::Result<Vec<(PathBuf, bool)>> {
             let d = e
                 .file_type()
                 .is_ok_and(|t| t.is_dir() || t.is_symlink() && e.path().is_dir());
-            (!d, e.file_name(), e.path())
+            (!d, e.file_name())
         })
         .collect::<Vec<_>>();
     entries.sort_unstable();
-    Ok(entries.into_iter().map(|(file, _, p)| (p, !file)).collect())
+    Ok(entries
+        .into_iter()
+        .map(|(file, name)| (root.join(name), !file))
+        .collect())
 }
 fn list(
     root: &Path,
@@ -86,13 +99,10 @@ fn list(
     nodes: &mut Vec<Node>,
 ) -> io::Result<()> {
     for (path, dir) in entries(root)? {
-        nodes.push(Node {
-            dir,
-            depth,
-            path: path.clone(),
-        });
-        if dir && expanded.contains(&path) {
-            list(&path, depth + 1, expanded, nodes)?
+        let child = (dir && expanded.contains(&path)).then(|| path.clone());
+        nodes.push(Node { dir, depth, path });
+        if let Some(child) = child {
+            list(&child, depth + 1, expanded, nodes)?
         }
     }
     Ok(())
@@ -102,6 +112,7 @@ impl Tree {
         Self {
             root,
             nodes: vec![],
+            find: find::Find::default(),
             remote: remote::Remote::default(),
             error: None,
             listed: vec![],
@@ -142,18 +153,14 @@ impl Tree {
     }
     fn filter(&mut self, focus: Option<PathBuf>) {
         self.rows.clear();
+        let occurrence = self.find.reset_names(self.idx);
         let mut hidden = usize::MAX;
         for (i, node) in self.nodes.iter().enumerate() {
             if node.depth > hidden {
                 continue;
             }
-            if (!self.show_hidden
-                && node
-                    .path
-                    .file_name()
-                    .unwrap()
-                    .as_encoded_bytes()
-                    .starts_with(b"."))
+            let file = node.path.file_name().unwrap();
+            if (!self.show_hidden && file.as_encoded_bytes().starts_with(b"."))
                 || (!self.show_ignored && self.git.ignored(&node.path))
             {
                 hidden = node.depth;
@@ -164,8 +171,10 @@ impl Tree {
                 self.idx = self.rows.len();
             }
             self.rows.push(i);
+            self.find.names.push(&label(file));
         }
         self.idx = self.idx.min(self.rows.len().saturating_sub(1));
+        self.reindex(occurrence);
     }
     pub fn dirs(&self) -> impl Iterator<Item = &PathBuf> {
         std::iter::once(&self.root)
@@ -248,7 +257,8 @@ impl Tree {
         self.idx = self
             .idx
             .saturating_add_signed(n)
-            .min(self.rows.len().saturating_sub(1))
+            .min(self.rows.len().saturating_sub(1));
+        self.find.follow(self.idx);
     }
     pub fn down(&mut self) -> io::Result<Option<PathBuf>> {
         let Some(path) = self.selected().map(Path::to_owned) else {
@@ -264,7 +274,7 @@ impl Tree {
             .node(self.idx + 1)
             .is_some_and(|n| n.path.parent() == Some(&path))
         {
-            self.idx += 1
+            self.step(1);
         }
         Ok(None)
     }
@@ -332,11 +342,11 @@ impl Tree {
         for (i, &index) in self.rows.iter().enumerate().skip(start).take(height) {
             let n = &self.nodes[index];
             let open = self.expanded.contains(&n.path);
-            let text = name(&n.path);
+            let text = self.find.names.label(i);
             let (glyph, color) = if n.dir {
                 (if open { "" } else { "" }, palette::SAPPHIRE)
             } else {
-                icon(&text)
+                icon(text)
             };
             let mut line = Line::from(vec![
                 " ".repeat(n.depth * 2 + 1).into(),
@@ -353,13 +363,14 @@ impl Tree {
             for (symbol, color) in self.git.icons(&n.path) {
                 line.push_span(format!("{symbol} ").fg(color));
             }
-            line.push_span(text.fg(if n.path == path {
+            let color = if n.path == path {
                 palette::MINT
             } else if n.dir {
                 palette::SAPPHIRE
             } else {
                 palette::TEXT
-            }));
+            };
+            self.find.label(&mut line, text, color, i, rect.width);
             if let Some((p, cut)) = &self.clipboard
                 && *p == n.path
             {
