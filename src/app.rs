@@ -312,8 +312,13 @@ impl App {
         if self.id() == id {
             self.hints = None;
             self.outline.reset();
-            if self.preview.is_some() {
-                match self.page().media(&next, &self.library.renderer) {
+            if let Some(preview) = &self.preview {
+                let next_preview = if preview.is_file_source() {
+                    self.page().file_source(&next)
+                } else {
+                    self.page().media(&next, &self.library.renderer)
+                };
+                match next_preview {
                     Some(new) => self.preview.as_mut().unwrap().reconcile(new),
                     None => self.preview = None,
                 }

@@ -34,6 +34,7 @@ impl Key {
     pub fn collect(
         doc: &Document,
         dir: &Path,
+        format: Option<Format>,
         keys: &mut Vec<Self>,
         mut visit: impl FnMut(usize, std::ops::Range<usize>),
     ) {
@@ -63,8 +64,10 @@ impl Key {
             while let Some(fence) = fences.next_if(|(lines, _)| lines.start <= range.start) {
                 push(fence);
             }
-            let layout =
-                layout.get_or_insert_with(|| LayoutKey::new(doc.source(), dir, doc.width()));
+            let layout = layout.get_or_insert_with(|| LayoutKey {
+                format,
+                ..LayoutKey::new(doc.source(), dir, doc.width())
+            });
             push((
                 range,
                 Self::Media(MediaKey {
@@ -148,6 +151,19 @@ impl Preview {
             copying: None,
         }
     }
+    pub fn is_file_source(&self) -> bool {
+        self.pane.file_source
+    }
+    pub fn start_grid(&mut self, row: usize, column: usize) {
+        self.pane.grid.start_at(row, column)
+    }
+    pub fn source(item: Embed, dir: &Path, line: usize) -> Self {
+        let mut preview = Self::new(vec![Key::Embedded(item, dir.into())], 0);
+        preview.show_source = true;
+        preview.pane.file_source = true;
+        preview.pane.source_top = line.saturating_sub(1);
+        preview
+    }
     pub fn path(&self) -> Option<PathBuf> {
         let Key::Media(key) = &self.keys[self.index] else {
             return None;
@@ -218,6 +234,8 @@ impl Preview {
         self.notice.clear();
         let entry = &self.keys[self.index];
         match key {
+            Char('s') if self.pane.file_source => return false,
+            Char('n' | 'p') if self.pane.file_source => (),
             Char('s') if !entry.picture() => {
                 self.show_source = !self.show_source;
                 (self.x, self.y) = (0, 0)
@@ -259,7 +277,11 @@ impl Preview {
     pub fn draw(&mut self, f: &mut Frame, library: &mut Library, images: &mut Vec<Placement>) {
         let key = &self.keys[self.index];
         let n = self.keys.len();
-        let page = format!(" · {}/{}", self.index + 1, n);
+        let page = if self.pane.file_source {
+            String::new()
+        } else {
+            format!(" · {}/{}", self.index + 1, n)
+        };
         let key = match key {
             Key::Embedded(item, dir) => {
                 self.pane

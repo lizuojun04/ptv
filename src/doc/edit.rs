@@ -5,7 +5,7 @@ pub struct Edit {
     at: usize,
     removed: String,
     added: String,
-    before: usize,
+    pub(super) before: usize,
     pub after: usize,
 }
 
@@ -24,7 +24,7 @@ fn tight_right(rest: &str) -> bool {
 }
 
 impl Edit {
-    fn new(base: &str, range: Range<usize>, added: String) -> Self {
+    pub(super) fn new(base: &str, range: Range<usize>, added: String) -> Self {
         Self {
             at: range.start,
             before: range.start,
@@ -106,6 +106,9 @@ impl Edit {
 
 impl Doc {
     pub fn delete_blocks(&self, blocks: Range<usize>) -> Edit {
+        if let Some(format) = self.format() {
+            return self.remove_units(blocks, format);
+        }
         let i = blocks.start;
         let block = self.blocks.span(&self.text, &blocks);
         let range = if let Some(next) = self.blocks.get(blocks.end) {
@@ -140,6 +143,15 @@ impl Doc {
         let mut text = source.replace("\r\n", "\n");
         if nl == "\r\n" {
             text = text.replace('\n', nl);
+        }
+        if let Some(format) = self.format() {
+            return Edit::add_unit(
+                &self.text,
+                self.blocks[i].bytes.clone(),
+                Insert::Below,
+                &text,
+                format,
+            );
         }
         Edit::insert(
             &self.text,

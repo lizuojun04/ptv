@@ -2,6 +2,7 @@ use super::{Arc, Doc, Edit, Insert, PathBuf, Range, edit, fs, io};
 
 pub struct Change {
     base: Arc<str>,
+    format: Option<super::Format>,
     range: Range<usize>,
     pub path: PathBuf,
     pub insert: Option<Insert>,
@@ -10,7 +11,8 @@ impl Change {
     pub fn new(doc: &Doc, idx: usize) -> Self {
         Self {
             base: doc.text.clone(),
-            range: doc.blocks.span(&doc.text, &(idx..idx + 1)),
+            range: doc.span(&(idx..idx + 1)),
+            format: doc.format(),
             insert: None,
             path: doc.path.clone(),
         }
@@ -20,6 +22,18 @@ impl Change {
         change.insert = Some(side);
         change.range.start = doc.blocks[idx].bytes.start;
         change
+    }
+    pub fn syntax(&self) -> &'static str {
+        use super::Format::*;
+        match self.format {
+            Some(Html) => "html",
+            Some(Json) => "json",
+            Some(Yaml) => "yaml",
+            Some(Toml) => "toml",
+            Some(Svg) => "xml",
+            Some(Csv | Tsv | Mermaid) => "text",
+            _ => "markdown",
+        }
     }
     pub fn same_buffer(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.base, &other.base)
@@ -53,8 +67,9 @@ impl Change {
             {
                 let pos = new + self.range.start - old;
                 if disk.get(pos..pos + self.range.len()) == Some(original)
-                    && disk[pos + self.range.len()..].starts_with(['\r', '\n'])
-                    || disk.get(pos..) == Some(original)
+                    && (self.format.is_some()
+                        || pos + self.range.len() == disk.len()
+                        || disk[pos + self.range.len()..].starts_with(['\r', '\n']))
                 {
                     return Some(pos..pos + self.range.len());
                 }
@@ -81,11 +96,13 @@ impl Change {
             )
         })?;
         let len = content.len();
-        let edit = if let Some(side) = self.insert {
-            Edit::insert(&disk, range, side, &content)
-        } else {
-            Edit::replace(&disk, range, content)
+        let edit = match (self.format, self.insert) {
+            (Some(format), Some(side)) => Edit::add_unit(&disk, range, side, &content, format),
+            (Some(_), None) => Edit::new(&disk, range, content),
+            (None, Some(side)) => Edit::insert(&disk, range, side, &content),
+            (None, None) => Edit::replace(&disk, range, content),
         };
+        edit.validate(self.format, &disk)?;
         edit.write(&self.path, &disk)?;
         let byte = edit.after;
         self.range = byte..byte + len;

@@ -14,6 +14,7 @@ use std::{
 };
 
 mod edit;
+mod file;
 mod navigation;
 pub use navigation::{Jump, paint_mark};
 pub use pt_reader::Anchor;
@@ -36,13 +37,23 @@ fn source<'a>(doc: &Doc, raw: &'a str, offset: usize) -> Cow<'a, str> {
     }
 }
 fn render(doc: &Doc, raw: &str, offset: usize, w: usize, lib: &mut Library) -> Block {
-    if doc.md || doc.media {
+    if let Some(format) = doc.format() {
+        lib.open_as(format, raw, w as u16, doc.dir())
+    } else if doc.md || doc.media {
         lib.open(&source(doc, raw, offset), w as u16, doc.dir())
     } else {
-        View::plain(rich::wrap(
-            Line::from(rich::clean(raw.trim_start_matches('\u{feff}'))),
-            w,
-        ))
+        let lang = doc
+            .path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("");
+        let clean = rich::clean(raw.trim_start_matches('\u{feff}'));
+        View::plain(
+            rich::code(&clean, lang)
+                .into_iter()
+                .flat_map(|row| rich::wrap(row, w))
+                .collect(),
+        )
     }
 }
 impl View {
@@ -90,14 +101,13 @@ impl View {
 
 fn entry<'a>(
     cache: &'a mut LruCache<usize, Block>,
+    file: &mut file::FileView,
     width: usize,
     doc: &Doc,
     i: usize,
     lib: &mut Library,
 ) -> &'a Block {
-    let block = cache.get_or_insert_mut(i, || {
-        render(doc, doc.raw(i), doc.blocks[i].bytes.start, width, lib)
-    });
+    let block = cache.get_or_insert_mut(i, || file.block(doc, i, width, lib));
     lib.reflow(block, width as u16, doc.dir());
     block
 }
@@ -105,7 +115,7 @@ fn entry<'a>(
 fn extent(doc: &Doc, i: usize, view: &View) -> Extent {
     Extent {
         rows: view.height(),
-        gap: usize::from(doc.md && i + 1 < doc.blocks.len()),
+        gap: usize::from(doc.flow() && i + 1 < doc.blocks.len()),
     }
 }
 
@@ -115,6 +125,7 @@ pub struct Page {
     history: HashMap<usize, Anchor>,
     pub jumps: navigation::History,
     cache: LruCache<usize, Block>,
+    file: file::FileView,
     pin: Option<(Anchor, pt_render::Anchor, usize)>,
     width: usize,
     pub rect: Rect,
@@ -132,6 +143,7 @@ impl Page {
             history: HashMap::new(),
             jumps: Default::default(),
             pin: None,
+            file: Default::default(),
             cache: LruCache::new(384.try_into().unwrap()),
             width: 80,
             rect: Rect::default(),
@@ -158,6 +170,7 @@ impl Page {
         }
         self.history.insert(self.id, self.reader.top);
         self.id = id;
+        self.file = Default::default();
         self.jumps.clear_marker();
         self.reader.top = self.history.remove(&id).unwrap_or_default();
         self.reader.read();
@@ -221,7 +234,10 @@ impl Page {
         if self.id == id {
             self.jumps.clear_marker();
             self.reader.remap(shift);
-            if old.refs != next.refs || old.media || !old.anchors.same_notes(&next.anchors) {
+            if old.reading.is_some() || next.reading.is_some() {
+                self.file.reload();
+                self.reset()
+            } else if old.refs != next.refs || old.media || !old.anchors.same_notes(&next.anchors) {
                 self.reset()
             } else {
                 let stale: Vec<_> = self
@@ -245,10 +261,10 @@ impl Page {
         doc: &'a Doc,
         lib: &'a mut Library,
     ) -> Viewport<'a, impl FnMut(usize) -> Extent + 'a> {
-        let (cache, width) = (&mut self.cache, self.width);
+        let (cache, width, file) = (&mut self.cache, self.width, &mut self.file);
         self.reader
             .viewport(doc.blocks.len(), self.rect.height.into(), move |i| {
-                let view = entry(cache, width, doc, i, lib).borrow();
+                let view = entry(cache, file, width, doc, i, lib).borrow();
                 extent(doc, i, &view)
             })
     }
@@ -303,10 +319,8 @@ impl Page {
         }
     }
     pub fn media(&self, doc: &Doc, renderer: &Renderer) -> Option<Preview> {
-        if !doc.md && !doc.media {
-            let format = pt_render::Format::from_path(&doc.path)?;
-            let item = pt_render::Embed::standalone(format, doc.text.clone());
-            return Some(Preview::new(vec![Key::Embedded(item, doc.dir().into())], 0));
+        if !doc.flow() && !doc.media {
+            return self.full_file(doc);
         }
         let mut keys = vec![];
         let mut closest = ((usize::MAX, usize::MAX), 0);
@@ -331,7 +345,21 @@ impl Page {
             };
             if let Some(r) = self.cache.peek(&i) {
                 if let Some(layout) = r.borrow().document.as_ref() {
-                    Key::collect(layout, doc.dir(), &mut keys, visit);
+                    Key::collect(layout, doc.dir(), doc.format(), &mut keys, visit);
+                }
+            } else if let Some(format) = doc.format() {
+                if raw.as_bytes().windows(4).any(|s| {
+                    s.eq_ignore_ascii_case(b"<img")
+                        || s.eq_ignore_ascii_case(b"<vid")
+                        || s.eq_ignore_ascii_case(b"<pre")
+                }) {
+                    let layout = renderer.render_as(
+                        format,
+                        raw,
+                        self.width as u16,
+                        doc.dir().to_string_lossy(),
+                    );
+                    Key::collect(&layout, doc.dir(), doc.format(), &mut keys, visit);
                 }
             } else if !renderer.plugins().may_have_visual(raw) {
                 if let Some(item) =
@@ -346,10 +374,18 @@ impl Page {
                     self.width as u16,
                     doc.dir().to_string_lossy(),
                 );
-                Key::collect(&layout, doc.dir(), &mut keys, visit);
+                Key::collect(&layout, doc.dir(), doc.format(), &mut keys, visit);
             }
         }
-        (!keys.is_empty()).then(|| Preview::new(keys, closest.1))
+        if keys.is_empty() {
+            if pt_render::Format::from_path(&doc.path) == Some(pt_render::Format::Html) {
+                self.full_file(doc)
+            } else {
+                None
+            }
+        } else {
+            Some(Preview::new(keys, closest.1))
+        }
     }
     pub fn assets(&self) -> impl Iterator<Item = PathBuf> + '_ {
         self.visible
@@ -420,6 +456,7 @@ impl Page {
         if self.width != w {
             self.width = w;
             if !doc.md && !doc.media {
+                self.file.resize();
                 self.reset()
             }
         }
@@ -466,7 +503,7 @@ impl Page {
                 break;
             }
             self.visible.push((i, y));
-            let entry = entry(&mut self.cache, self.width, doc, i, lib);
+            let entry = entry(&mut self.cache, &mut self.file, self.width, doc, i, lib);
             let rows = (-y).max(0) as usize..(r.height as isize - y) as usize;
             lib.fill(entry, doc.dir(), rows.clone());
             let block = entry.borrow();

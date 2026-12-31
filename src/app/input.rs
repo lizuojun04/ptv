@@ -253,12 +253,13 @@ impl App {
     fn page_key(&mut self, key: KeyCode, n: isize, count: usize) -> io::Result<()> {
         let h = self.page().rect.height.max(2) as isize;
         let selection = self.page().reader.cursor().is_some();
+        let id = self.id();
         match key {
             Char('F') if self.page().reader.origin().is_none() => self.start_hints(),
             Char('v' | 'q') | Esc if self.page().reader.origin().is_some() => {
                 self.page_mut().reader.collapse();
             }
-            Char('v') if self.doc().md => {
+            Char('v') if self.doc().selectable() => {
                 if !selection {
                     let page = self.pages.get_mut(&self.win).unwrap();
                     page.viewport(&self.docs[&page.id], &mut self.library)
@@ -271,7 +272,28 @@ impl App {
             Char('z') if selection => self.prefix("z"),
             Char('j') | Down if selection => self.select(n),
             Char('k') | Up if selection => self.select(-n),
-            Char('j') | Down | Enter => self.scroll(n),
+            Enter => {
+                if !self
+                    .pages
+                    .get_mut(&self.win)
+                    .unwrap()
+                    .toggle_details(&self.docs[&id])
+                {
+                    self.scroll(n)
+                }
+            }
+            Char('h') | Left => self.page_mut().pan_sheet(-n),
+            Char('l') | Right => self.page_mut().pan_sheet(n),
+            Char('w')
+                if matches!(
+                    self.doc().format(),
+                    Some(pt_render::Format::Csv | pt_render::Format::Tsv)
+                ) =>
+            {
+                self.page_mut().table_mode()
+            }
+            Char('s') if self.id() != 0 => self.preview = self.page().file_source(self.doc()),
+            Char('j') | Down => self.scroll(n),
             Char('k') | Up => self.scroll(-n),
             Char('u') => self.scroll(-n * (h / 2)),
             Char('d') => self.scroll(n * (h / 2)),
@@ -293,14 +315,21 @@ impl App {
             Char('i' | 'o' | 'O') if self.page().reader.origin().is_some() => {
                 self.notice = "v to return to one block · i edit · o/O insert".into()
             }
-            Char(c @ ('o' | 'O')) if selection && self.doc().md => {
+            Char(c @ ('o' | 'O'))
+                if selection
+                    && self.doc().selectable()
+                    && !matches!(
+                        self.doc().format(),
+                        Some(pt_render::Format::Svg | pt_render::Format::Mermaid)
+                    ) =>
+            {
                 self.start_edit(Some(if c == 'o' {
                     Insert::Below
                 } else {
                     Insert::Above
                 }))?
             }
-            Char('i') if self.doc().md => {
+            Char('i') if self.doc().selectable() => {
                 if selection {
                     self.start_edit(None)?
                 } else {
@@ -333,6 +362,11 @@ impl App {
             Char('h') | Left => self.tree.up()?,
             Char('s') => self.tree.root_here()?,
             Char('I') => self.tree.toggle_ignored(),
+            Char('.') => self.tree.toggle_hidden(),
+            Char('Y' | 'X') => {
+                self.tree.clipboard = None;
+                self.notice.clear();
+            }
             Char('c') => self.prefix("c"),
             Char('l' | 'o') | Enter | Right => {
                 if let Some(path) = self.tree.down()? {
@@ -364,9 +398,9 @@ impl App {
                             let cut = key == Char('x');
                             self.tree.clipboard = Some((path, cut));
                             self.notice = if cut {
-                                "Cut · p paste"
+                                "Cut · p paste · X cancel"
                             } else {
-                                "Copied · p paste"
+                                "Copied · p paste · Y cancel"
                             }
                             .into()
                         }

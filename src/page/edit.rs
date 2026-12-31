@@ -105,7 +105,7 @@ impl super::Page {
         self.viewport(doc, lib).clamp_top();
         let before = self.viewport(doc, lib).row_of(selected);
         if selected == n && before + 1 > room {
-            let rows = super::entry(&mut self.cache, self.width, doc, n - 1, lib)
+            let rows = super::entry(&mut self.cache, &mut self.file, self.width, doc, n - 1, lib)
                 .borrow()
                 .height();
             self.reader.top = Anchor {

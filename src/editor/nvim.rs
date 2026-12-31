@@ -178,7 +178,7 @@ impl Nvim {
             .split('\n')
             .map(|s| s.trim_end_matches('\r').into())
             .collect();
-        let mut args = vec![V::Array(lines), self.epoch.into()];
+        let mut args = vec![V::Array(lines), self.epoch.into(), change.syntax().into()];
         let script = if self.epoch == 1 {
             args.push(include_str!("tide.vim").into());
             include_str!("../block.lua")

@@ -50,7 +50,7 @@ impl App {
         let doc = &self.docs[&id];
         let (edit, step) = match key {
             'y' | 'd' => {
-                let text = doc.text[doc.blocks.span(&doc.text, &blocks)].to_owned();
+                let text = doc.selection_text(&blocks);
                 if text.is_empty() {
                     return Ok(());
                 }
@@ -61,7 +61,7 @@ impl App {
                     return Ok(());
                 }
                 let edit = doc.delete_blocks(blocks);
-                edit.write(&doc.path, &doc.text)?;
+                edit.write_to(doc)?;
                 self.block_register = Some(text);
                 (edit, Step::New)
             }
@@ -71,7 +71,7 @@ impl App {
                     return Ok(());
                 };
                 let edit = doc.paste_block(blocks.end - 1, text);
-                edit.write(&doc.path, &doc.text)?;
+                edit.write_to(doc)?;
                 (edit, Step::New)
             }
             'u' | 'r' => {

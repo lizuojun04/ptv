@@ -1,10 +1,12 @@
 mod change;
 mod edit;
+mod structured;
 use crate::rich;
 pub use change::Change;
 pub use edit::{Edit, Insert};
 use pt_reader::Blocks;
 use pt_render::navigation::{Catalog, Kind};
+use pt_render::{Format, reading::Reading};
 use std::{
     fs, io,
     ops::Range,
@@ -39,6 +41,7 @@ pub struct Doc {
     pub blocks: Blocks,
     pub heads: Vec<Heading>,
     pub md: bool,
+    pub reading: Option<Reading>,
     pub media: bool,
     pub refs: String,
     pub anchors: Catalog,
@@ -72,7 +75,7 @@ impl Doc {
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|e| rich::picture(&format!("media.{e}")));
-        if image {
+        if image && Format::from_path(path) != Some(Format::Svg) {
             use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
             let name = path.file_name().unwrap().to_string_lossy();
             let uri = utf8_percent_encode(&name, NON_ALPHANUMERIC);
@@ -96,6 +99,13 @@ impl Doc {
                 "md" | "markdown" | "mdx" | "mdown" | "mkd" | "mkdn" | "qmd" | "rmd"
             )
         });
+        let format = if md {
+            Some(Format::Markdown)
+        } else {
+            Format::from_path(&path)
+        };
+        let mut reading = format.and_then(|fmt| Reading::new(fmt, text.clone()));
+        let md = md && reading.is_none();
         let src = &*text;
         let mut refs = String::new();
         let mut anchors = Catalog::default();
@@ -109,10 +119,14 @@ impl Doc {
                 refs.push('\n');
             }
             Blocks::markdown(src, index.blocks)
-        } else {
-            if pt_render::Format::from_path(&path) == Some(pt_render::Format::Html) {
-                anchors = Catalog::html(src);
+        } else if let Some(file) = &mut reading {
+            anchors = std::mem::take(&mut file.anchors);
+            if matches!(file.format(), Format::Csv | Format::Tsv) {
+                Blocks::ranges(src, std::mem::take(&mut file.ranges))
+            } else {
+                Blocks::ranges(src, file.ranges.iter().cloned())
             }
+        } else {
             Blocks::lines(src)
         };
         for (entry, h) in anchors.entries().iter().enumerate() {
@@ -124,12 +138,13 @@ impl Doc {
                 entry,
                 depth,
                 title: rich::clean(title),
-                block: blocks.at_byte(pos),
+                block: blocks.at_or_after(pos),
             })
         }
         Self {
             path,
             md,
+            reading,
             media: false,
             text,
             stamp,
@@ -138,6 +153,22 @@ impl Doc {
             refs,
             anchors,
             candidates: Default::default(),
+        }
+    }
+    pub fn format(&self) -> Option<Format> {
+        self.reading.as_ref().map(Reading::format)
+    }
+    pub fn flow(&self) -> bool {
+        self.md || self.format() == Some(Format::Html)
+    }
+    pub fn selectable(&self) -> bool {
+        self.md || self.reading.is_some()
+    }
+    pub fn span(&self, selected: &Range<usize>) -> Range<usize> {
+        if self.md {
+            self.blocks.span(&self.text, selected)
+        } else {
+            self.blocks[selected.start].bytes.start..self.blocks[selected.end - 1].bytes.end
         }
     }
     pub fn dir(&self) -> &Path {

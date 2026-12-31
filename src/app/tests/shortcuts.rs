@@ -402,3 +402,24 @@ fn visual_selection_is_per_pane_and_follows_external_insertions() {
     keys(&mut a, "ip");
     check(&a, "other\n\ntwo\n\nthree", 1);
 }
+
+#[test]
+fn hidden_subtrees_and_cancelled_file_transfers() {
+    let (dir, mut app) = setup("visible");
+    let folder = dir.path().join(".private");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("inner"), "content").unwrap();
+    fs::write(dir.path().join(".env"), "test").unwrap();
+    keys(&mut app, " eggly");
+    assert!(app.tree.clipboard.is_some());
+    keys(&mut app, ".I");
+    let view = screen(&mut app);
+    assert!(!view.contains(".private") && !view.contains(".env") && !view.contains("inner"));
+    keys(&mut app, "Yp");
+    assert!(app.tree.clipboard.is_none() && app.prompt.is_none());
+    keys(&mut app, ".");
+    assert!(screen(&mut app).contains("inner"));
+    keys(&mut app, "ggjxXp");
+    assert!(app.tree.clipboard.is_none() && app.prompt.is_none());
+    assert_eq!(fs::read_to_string(folder.join("inner")).unwrap(), "content");
+}

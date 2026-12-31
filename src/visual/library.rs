@@ -8,7 +8,7 @@ use input::{Download, local, web};
 use lru::LruCache;
 pub use preview::Preview;
 use pt_render::{
-    CellSize, Diagram, Document, Kind, MediaId, Mode, Motion, Placement, Plugins, Renderer,
+    CellSize, Diagram, Document, Format, Kind, MediaId, Mode, Motion, Placement, Plugins, Renderer,
     Request, Status, Update, preview::Viewer,
 };
 use ratatui::prelude::*;
@@ -25,6 +25,7 @@ use std::{
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct LayoutKey {
     source: Rc<str>,
+    format: Option<Format>,
     dir: Rc<Path>,
     width: u16,
 }
@@ -32,6 +33,7 @@ impl LayoutKey {
     fn new(text: &str, dir: &Path, width: u16) -> Self {
         Self {
             source: text.into(),
+            format: None,
             dir: dir.into(),
             width,
         }
@@ -114,15 +116,26 @@ impl Library {
         self.layout(LayoutKey::new(text, dir, width))
     }
 
+    pub fn open_as(&mut self, format: Format, text: &str, width: u16, dir: &Path) -> Block {
+        self.layout(LayoutKey {
+            format: Some(format),
+            ..LayoutKey::new(text, dir, width)
+        })
+    }
+
     fn layout(&mut self, key: LayoutKey) -> Block {
         if let Some(view) = self.cache.get(&key)
             && view.borrow().fresh()
         {
             return view.clone();
         }
-        let doc = self
-            .renderer
-            .render(&*key.source, key.width, key.dir.to_string_lossy());
+        let doc = if let Some(format) = key.format {
+            self.renderer
+                .render_as(format, &*key.source, key.width, key.dir.to_string_lossy())
+        } else {
+            self.renderer
+                .render(&*key.source, key.width, key.dir.to_string_lossy())
+        };
         self.remember(key, doc)
     }
     // Reflow retained syntax highlighting and rasters in place. A split sharing

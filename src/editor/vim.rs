@@ -138,7 +138,11 @@ impl Vim {
             let next = self.epoch + 1;
             std::fs::write(
                 self.dir.path().join(next.to_string()),
-                change.source().replace("\r\n", "\n"),
+                format!(
+                    "{}\n{}",
+                    change.syntax(),
+                    change.source().replace("\r\n", "\n")
+                ),
             )?;
             self.epoch = next;
             self.ready = false;

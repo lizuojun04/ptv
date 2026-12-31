@@ -157,7 +157,7 @@ fn html_document_in_markdown_stays_in_the_body_across_external_edits() {
     let (dir, mut app) = setup(
         "<!doctype html>\n<html><body><h1>Title</h1>\n\n    <section><button>Send</button></section></body></html>",
     );
-    assert_eq!(app.doc().blocks.len(), 1);
+    assert_eq!(app.doc().blocks.len(), 2);
     assert!(screen(&mut app).contains("[ Send ]"));
     keys(&mut app, "m");
     assert!(!app.previewing());
@@ -253,6 +253,9 @@ fn standalone_text_files_use_the_same_previews() {
         let file = dir.path().join(name);
         fs::write(&file, raw).unwrap();
         app.open(&file, 0).unwrap();
+        let body = screen(&mut app);
+        let expected = if name.ends_with("sv") { "two" } else { rich };
+        assert!(body.contains(expected), "{name} {body}");
         keys(&mut app, "m");
         let page = screen(&mut app);
         assert!(page.contains(rich), "{name} {page}");

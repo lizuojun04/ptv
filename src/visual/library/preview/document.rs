@@ -9,14 +9,15 @@ use ratatui::widgets::Paragraph;
 #[derive(Default)]
 pub(super) struct Pane {
     pub block: Option<Block>,
-    grid: Grid,
+    pub(super) grid: Grid,
     pub(super) top: usize,
     body: Rect,
     back: Vec<usize>,
     pub(super) forward: Vec<usize>,
     marker: Option<(usize, std::time::Instant)>,
     page: usize,
-    source_top: usize,
+    pub(super) source_top: usize,
+    pub(super) file_source: bool,
     left: u16,
     highlighted: Option<rich::Lines>,
     offsets: Vec<usize>,
@@ -191,8 +192,9 @@ impl Pane {
         let raw = item.source();
         let plain = matches!(item.format(), Some(Format::Csv | Format::Tsv))
             || (item.format().is_none() && source);
-        // A large sheet needs only offsets and the currently visible source lines.
-        let lines = if plain {
+        // A file can include megabytes of data URLs. Only highlight the visible rows.
+        let indexed = plain || self.file_source;
+        let lines = if indexed {
             if self.offsets.is_empty() {
                 self.offsets.push(0);
                 self.offsets
@@ -210,10 +212,15 @@ impl Pane {
         self.source_top = self.source_top.min(lines.saturating_sub(self.page));
         let visible: Vec<_> = (self.source_top..lines.min(self.source_top + self.page))
             .map(|i| {
-                if plain {
-                    Line::from(rich::clean(
+                if indexed {
+                    let line = rich::clean(
                         raw[self.offsets[i]..self.offsets[i + 1]].trim_end_matches(['\r', '\n']),
-                    ))
+                    );
+                    if plain {
+                        Line::from(line)
+                    } else {
+                        rich::code(&line, item.language()).pop().unwrap_or_default()
+                    }
                 } else {
                     self.highlighted.as_ref().unwrap()[i].clone()
                 }
@@ -281,7 +288,11 @@ impl Pane {
         if !notice.is_empty() {
             line.push_span(notice.to_owned().fg(palette::MINT));
         } else {
-            let text = format!("{help}  n/p switch  q/m back");
+            let text = if self.file_source {
+                format!("{help}  q/m back")
+            } else {
+                format!("{help}  n/p switch  q/m back")
+            };
             let hints = if line.width() + text.len() <= width as usize {
                 &text
             } else {

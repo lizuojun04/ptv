@@ -116,19 +116,22 @@ impl Page {
     }
     pub fn locate(&mut self, doc: &Doc, entry_index: usize, lib: &mut Library) -> Anchor {
         let h = &doc.anchors.entries()[entry_index];
-        let mut block = doc.blocks.at_byte(h.offset);
-        if !doc.md {
+        let mut block = doc.blocks.at_or_after(h.offset);
+        if self.file.expand(block) {
+            self.cache.pop(&block);
+        }
+        if !doc.flow() {
             return Anchor { block, row: 0 };
         }
         let doc_start = doc.blocks[block].bytes.start;
-        let mut row = entry(&mut self.cache, self.width, doc, block, lib)
+        let mut row = entry(&mut self.cache, &mut self.file, self.width, doc, block, lib)
             .borrow()
             .document
             .as_ref()
             .and_then(|layout| doc.anchors.row(entry_index, doc_start, layout))
             .unwrap_or(0);
         while block + 1 < doc.blocks.len()
-            && entry(&mut self.cache, self.width, doc, block, lib)
+            && entry(&mut self.cache, &mut self.file, self.width, doc, block, lib)
                 .borrow()
                 .lines()
                 .len()

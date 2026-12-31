@@ -17,7 +17,7 @@ vim.o.ignorecase = true
 vim.o.smartcase = true
 -- The initial buffer can still be re-read by startup after UI attach.
 vim.cmd('enew!')
-local initial_lines, initial_epoch, theme = ...
+local initial_lines, initial_epoch, initial_syntax, theme = ...
 local b = vim.api.nvim_get_current_buf()
 vim.bo[b].buftype = "acwrite"
 vim.bo[b].bufhidden = "wipe"
@@ -92,11 +92,12 @@ function _G.ptv_k()
   return 'k'
 end
 vim.api.nvim_buf_set_keymap(b, 'i', 'k', 'v:lua.ptv_k()', {noremap=true,expr=true})
--- Reuse the Markdown syntax engine, but never let undo reach another block.
-function _G.ptv_open(lines, epoch)
+-- Reuse the syntax engine, but never let undo reach another block.
+function _G.ptv_open(lines, epoch, syntax)
   if vim.fn.mode() ~= 'n' then vim.cmd('silent! normal! '..string.char(27)) end
   closed = false
   _G.ptv_j = nil
+  if vim.bo[b].filetype ~= syntax then vim.bo[b].filetype = syntax end
   vim.bo[b].undolevels = -1
   vim.api.nvim_buf_set_lines(b,0,-1,false,lines)
   vim.bo[b].undolevels = 1000
@@ -106,4 +107,4 @@ function _G.ptv_open(lines, epoch)
   vim.cmd('redraw')
   vim.rpcnotify(1, 'ptv.ready', epoch)
 end
-ptv_open(initial_lines, initial_epoch)
+ptv_open(initial_lines, initial_epoch, initial_syntax)

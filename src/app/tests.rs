@@ -1,4 +1,5 @@
 mod embeds;
+mod files;
 mod insert;
 mod links;
 mod scroll;

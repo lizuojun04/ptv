@@ -18,6 +18,10 @@ function! s:load() abort
   let path = s:dir.'/'.s:epoch
   let lines = readfile(path, 'b')
   call delete(path)
+  let syntax = remove(lines, 0)
+  if &l:filetype !=# syntax
+    let &l:filetype = syntax
+  endif
   setlocal undolevels=-1
   silent %delete _
   call setline(1, lines)

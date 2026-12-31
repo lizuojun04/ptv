@@ -177,18 +177,23 @@ impl App {
                         "c path   d directory   f filename   n stem   r relative"
                     }
                     Focus::Tree => {
-                        "h/l folder   s root   o open   I ignored   y/x/p   c… path   ? help"
+                        "h/l folder   s root   . hidden   I ignored   y/x/p   Y/X cancel   ? help"
                     }
                     Focus::Outline => "j/k move   h/l fold   Tab preview   o/Enter jump",
                     _ if page.reader.origin().is_some() => {
                         "j/k extend   d/y/p delete/copy/paste   u/r undo/redo   v/Esc back"
                     }
+                    _ if page.reader.cursor().is_some() && doc.reading.is_some() => {
+                        "j/k move   v visual   i edit   s source   y copy   u/r undo/redo   q back"
+                    }
                     _ if page.reader.cursor().is_some() => {
                         "j/k move   v visual   i source   o/O below/above   d/y/p delete/copy/paste   u/r undo/redo   q back"
                     }
-                    _ if doc.md => page.media_error.unwrap_or(
-                        "i block   v visual   F links   m preview   Space o outline   ? help",
+                    _ if page.sheet() => "h/l columns   w wrap   i block   v visual   s source   m grid   ? help",
+                    _ if doc.flow() => page.media_error.unwrap_or(
+                        "i block   v visual   F links   s source   m preview   Space o outline   ? help",
                     ),
+                    _ if doc.selectable()=>page.media_error.unwrap_or("i block   v visual   s source   m preview   ? help"),
                     _ if doc.media => page
                         .media_error
                         .unwrap_or("m preview   Space e files   ? help"),
@@ -254,6 +259,7 @@ impl App {
                 "Line, half page, page · gg / G start, end",
             ),
             ("F   Space fa", "Follow visible link / find anchor"),
+            ("Read   s / Enter", "File source / fold HTML details"),
             ("Ctrl+o   Ctrl+i / Tab", "Older / newer jump"),
             ("Space e / o", "File explorer / Outline"),
             ("Space j/k   Space w", "Next / previous tab · close tab"),
@@ -295,7 +301,8 @@ impl App {
                 "Parent / child · open · set folder as root",
             ),
             ("a r y x p d", "New, rename, copy, cut, paste, delete"),
-            ("Files   I", "Show or hide Git-ignored entries"),
+            ("Y / X", "Cancel pending copy or cut"),
+            ("Files   . / I", "Toggle dotfiles / Git-ignored entries"),
             (
                 "cc cd cf cn cr",
                 "Path, directory, filename, stem, relative path",

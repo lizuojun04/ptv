@@ -53,6 +53,7 @@ pub struct Tree {
     listed: Vec<(PathBuf, Option<Stamp>)>,
     rows: Vec<usize>,
     show_ignored: bool,
+    show_hidden: bool,
     expanded: HashSet<PathBuf>,
     idx: usize,
     pub clipboard: Option<(PathBuf, bool)>,
@@ -97,6 +98,7 @@ impl Tree {
             listed: vec![],
             rows: vec![],
             show_ignored: false,
+            show_hidden: true,
             git: git::Git::default(),
             expanded: HashSet::new(),
             idx: 0,
@@ -114,6 +116,10 @@ impl Tree {
     pub fn refresh_git(&mut self) {
         self.git.refresh(&self.root);
     }
+    pub fn toggle_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        self.filter(self.selected().map(Path::to_owned));
+    }
     pub fn toggle_ignored(&mut self) {
         self.show_ignored = !self.show_ignored;
         self.filter(self.selected().map(Path::to_owned));
@@ -125,7 +131,15 @@ impl Tree {
             if node.depth > hidden {
                 continue;
             }
-            if !self.show_ignored && self.git.ignored(&node.path) {
+            if (!self.show_hidden
+                && node
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .as_encoded_bytes()
+                    .starts_with(b"."))
+                || (!self.show_ignored && self.git.ignored(&node.path))
+            {
                 hidden = node.depth;
                 continue;
             }
@@ -245,6 +259,7 @@ impl Tree {
     fn change_root(&mut self, root: PathBuf) -> io::Result<()> {
         let mut next = Self::new(root, self.visible);
         next.show_ignored = self.show_ignored;
+        next.show_hidden = self.show_hidden;
         next.refresh(Some(&self.root))?;
         next.clipboard = self.clipboard.take();
         *self = next;
