@@ -143,7 +143,7 @@ impl Sidebar {
                         &w.name
                     };
                     (
-                        format!("{}  {edge}─ 󰖲 {num}  ", if active { "▎" } else { " " }),
+                        format!("   {edge}─ 󰖲 {num}  "),
                         label.clone(),
                         format!("{} tab{}", w.count, if w.count == 1 { "" } else { "s" }),
                         if active { MINT } else { TEXT },

@@ -1,4 +1,4 @@
-use super::{Action, Choice};
+use super::Choice;
 use crate::workspace::{
     Request, mount,
     picker::{self as bridge, Query},
@@ -20,9 +20,20 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod panel;
+pub use panel::Panel;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Find {
+    Files,
+    Buffers,
+    Text,
+    Anchors,
+}
+
 const COLORS: &str = "--color=hl:#2eb3df,hl+:#10dfca,fg:#c0caf5,fg+:#c0caf5,pointer:#49dcf2,marker:#1fc7ab,info:#3c9892,spinner:#30ed43,header:#089660,prompt:#7dcfff";
 
-fn prompt(root: &Path, action: Action) -> String {
+fn prompt(root: &Path) -> String {
     if let Some(m) = mount(root) {
         return format!(
             "{}:{}/",
@@ -35,14 +46,8 @@ fn prompt(root: &Path, action: Action) -> String {
         .and_then(|h| root.strip_prefix(h).ok())
         .map(|p| Path::new("~").join(p))
         .unwrap_or_else(|| root.into());
-    let name = match action {
-        Action::Buffers => "Buffers  ",
-        Action::Text => "Grep  ",
-        Action::Anchors => "Anchors  ",
-        _ => "",
-    };
     let display = rich::clean(&path.to_string_lossy()).replace('\n', "⏎");
-    format!("{name}{}/", display.trim_end_matches('/'))
+    format!("{}/", display.trim_end_matches('/'))
 }
 
 // Only the last field is displayed. Keep the original bytes out of both the
@@ -172,13 +177,15 @@ pub fn preview(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     out.flush()
 }
 
-pub fn run<'a>(
-    action: Action,
+pub fn start<'a>(
+    action: Find,
     root: &Path,
     file: &Path,
     buffers: impl Iterator<Item = &'a Path>,
     anchors: &Catalog,
-) -> io::Result<Option<Choice>> {
+    area: ratatui::layout::Rect,
+) -> io::Result<Panel> {
+    let size = panel::grid(area)?;
     let remote = mount(root);
     let mut fzf = Command::new("fzf");
     fzf.current_dir(root)
@@ -191,25 +198,17 @@ pub fn run<'a>(
             "--read0",
             "--print0",
             "--pointer=▌",
+            "--color=bg+:#192e3c",
             "--delimiter=\t",
-            if matches!(action, Action::Anchors) {
+            if matches!(action, Find::Anchors) {
                 "--with-nth=4.."
             } else {
                 "--with-nth=3.."
             },
             "--preview",
             r#"exec "$PTV_EXE" --picker-preview {1} {2}"#,
-            &format!(
-                "--preview-window={}{}",
-                if crossterm::terminal::size().is_ok_and(|(w, _)| w < 94) {
-                    "down,52%,border-top"
-                } else {
-                    "right,59%,border-left"
-                },
-                if remote.is_some() { "" } else { ",+{2}-/2" }
-            ),
             "--prompt",
-            &prompt(root, action),
+            &prompt(root),
         ])
         .stdout(Stdio::piped())
         .stdin(Stdio::piped());
@@ -228,118 +227,111 @@ pub fn run<'a>(
     if opts.contains("inline[-right]") || opts.contains("inline-right") {
         fzf.arg("--info=inline-right");
     }
+    let offset = if remote.is_some() { "" } else { ",+{2}-/2" };
+    let wide = format!("right,59%,border-left{offset}");
+    let narrow = format!("down,52%,border-top{offset}");
+    let preview = if opts.contains("--gutter=") && size.height >= 8 {
+        // fzf compares its prospective preview width (59%) with the threshold.
+        format!("{wide},<55({narrow})")
+    } else if size.width < 94 && size.height >= 8 {
+        narrow
+    } else {
+        wide
+    };
+    fzf.arg("--preview-window").arg(preview);
+    if opts.contains("--gutter=") {
+        fzf.arg("--gutter= ");
+    }
     if opts.contains("--highlight-line") {
         fzf.arg("--highlight-line");
     }
     if opts.contains("--preview-border") {
         fzf.arg("--color=preview-border:#249bb0");
     }
-    if matches!(action, Action::Text) {
+    if matches!(action, Find::Text) {
         fzf.args([
             "--disabled",
             "--bind",
             r#"change:reload:sleep 0.05; exec "$PTV_EXE" --picker-grep {q}"#,
         ]);
     }
-    let _bridge = remote
+    let bridge = remote
         .as_ref()
         .map(|m| bridge::attach(m.clone(), root, &mut fzf))
         .transpose()?;
-    let mut picker = fzf.spawn()?;
-    let mut input = BufWriter::new(picker.stdin.take().unwrap());
-    let result = match action {
-        Action::Files if remote.is_some() => {
-            let m = remote.unwrap();
-            let rx = m.link.submit(Request::Search(m.remote(root), None));
-            // Esc should still work while the host is scanning a large tree.
-            loop {
-                match rx.recv_timeout(std::time::Duration::from_millis(30)) {
-                    Ok(reply) => break bridge::rows(reply, false, &mut input),
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        break Err(io::Error::other(" Offline"));
-                    }
-                    Err(_) if picker.try_wait()?.is_some() => return Ok(None),
-                    Err(_) => (),
-                }
-            }
-        }
-        Action::Files => rg(root, None, &mut input),
-        Action::Buffers => buffers
-            .enumerate()
-            .try_for_each(|(i, p)| {
-                let marker = if p == file { "%" } else { " " };
-                row(
-                    &mut input,
-                    p.strip_prefix(root)
-                        .unwrap_or(&crate::workspace::display(p)),
-                    0,
-                    &format!("{:>3} {marker}  ", i + 1),
-                    "",
-                )
-            })
-            .and_then(|()| input.flush()),
-        Action::Anchors => {
+    let mut rows = Vec::new();
+    match action {
+        Find::Buffers => buffers.enumerate().try_for_each(|(i, p)| {
+            let marker = if p == file { "%" } else { " " };
+            row(
+                &mut rows,
+                p.strip_prefix(root)
+                    .unwrap_or(&crate::workspace::display(p)),
+                0,
+                &format!("{:>3} {marker}  ", i + 1),
+                "",
+            )
+        })?,
+        Find::Anchors => {
             let path = B64.encode(crate::workspace::display(file).as_os_str().as_bytes());
-            anchors
-                .entries()
-                .iter()
-                .enumerate()
-                .try_for_each(|(index, h)| {
-                    let kind = match h.kind {
-                        Kind::Heading(d) => format!("H{d}"),
-                        Kind::Html => "HTML".into(),
-                        Kind::Definition => "NOTE".into(),
-                        Kind::Reference => "REF".into(),
-                    };
-                    let label = rich::clean(&format!("{}  #{}", h.title, h.id)).replace('\n', " ");
-                    write!(
-                        input,
-                        "{path}\t{}\t{index}\t\x1b[90m{:>5}  \x1b[36m{kind:<5}\x1b[0m {label}\0",
-                        h.line, h.line
-                    )
-                })
-                .and_then(|()| input.flush())
+            anchors.entries().iter().try_for_each(|h| {
+                let kind = match h.kind {
+                    Kind::Heading(d) => format!("H{d}"),
+                    Kind::Html => "HTML".into(),
+                    Kind::Definition => "NOTE".into(),
+                    Kind::Reference => "REF".into(),
+                };
+                let label = rich::clean(&format!("{}  #{}", h.title, h.id)).replace('\n', " ");
+                write!(
+                    rows,
+                    "{path}\t{}\t{}\t\x1b[90m{:>5}  \x1b[36m{kind:<5}\x1b[0m {label}\0",
+                    h.line,
+                    B64.encode(&h.id),
+                    h.line
+                )
+            })?
         }
-        Action::Text => Ok(()),
-        Action::Editor | Action::RemoteEditor | Action::Merge => unreachable!(),
-    };
-    drop(input);
-    if let Err(e) = result
-        && e.kind() != io::ErrorKind::BrokenPipe
-    {
-        let _ = picker.kill();
-        let _ = picker.wait();
-        return Err(e);
+        Find::Text | Find::Files => (),
     }
-    let out = picker.wait_with_output()?;
-    if matches!(out.status.code(), Some(1 | 130)) {
-        return Ok(None);
-    }
-    if !out.status.success() {
-        return Err(io::Error::other(format!("fzf exited with {}", out.status)));
-    }
-    if out.stdout.is_empty() {
-        return Ok(None);
-    }
-    let mut fields = out.stdout.splitn(4, |b| *b == b'\t');
+    let root = root.to_owned();
+    Panel::spawn(action, fzf, bridge, size, root.clone(), move |stdin| {
+        let mut input = BufWriter::new(stdin);
+        if action == Find::Files {
+            if let Some(m) = remote {
+                return bridge::rows(
+                    m.request(Request::Search(m.remote(&root), None)),
+                    false,
+                    &mut input,
+                );
+            }
+            rg(&root, None, &mut input)?;
+        } else {
+            input.write_all(&rows)?;
+        }
+        input.flush()
+    })
+}
+
+fn choice(action: Find, root: &Path, stdout: &[u8]) -> io::Result<Choice> {
+    let mut fields = stdout.splitn(4, |b| *b == b'\t');
     let file = decode(fields.next().unwrap())?;
     let line = fields
         .next()
         .and_then(|s| std::str::from_utf8(s).ok()?.parse().ok())
         .ok_or_else(|| io::Error::other("Invalid fzf result"))?;
-    if matches!(action, Action::Anchors) {
-        let entry = fields
-            .next()
-            .and_then(|s| std::str::from_utf8(s).ok()?.parse::<usize>().ok())
-            .and_then(|i| anchors.entries().get(i))
-            .ok_or_else(|| io::Error::other("Invalid anchor"))?;
-        return Ok(Some(Choice::Anchor(entry.id.clone())));
+    if matches!(action, Find::Anchors) {
+        let id = B64
+            .decode(fields.next().unwrap_or_default())
+            .map_err(io::Error::other)?;
+        return Ok(Choice::Anchor(
+            String::from_utf8(id).map_err(io::Error::other)?,
+        ));
     }
     let choice = match mount(root) {
         Some(m) => m.resolve(root, &file),
         None => root.join(file),
     };
-    Ok(Some(Choice::File(choice, line)))
+    Ok(Choice::File(choice, line))
 }
 
 #[cfg(test)]

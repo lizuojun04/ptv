@@ -1,9 +1,6 @@
 use super::*;
 use crate::{clip, graphics::Placement, palette::*, rich};
-use ratatui::{
-    prelude::*,
-    widgets::{Block, BorderType, Clear, Paragraph},
-};
+use ratatui::{prelude::*, widgets::Clear};
 
 fn nums(n: usize, alphabet: &str) -> String {
     n.to_string()
@@ -104,6 +101,12 @@ impl App {
         editor.change()?;
         Some((editor.cursor(self.editor_area()?)?, editor.mode()))
     }
+    pub fn paint_finder(&mut self, f: &mut Frame) -> io::Result<Rect> {
+        self.finder
+            .as_mut()
+            .unwrap()
+            .draw(f, self.pages[&self.win].rect)
+    }
     pub fn paint_editor(&mut self, f: &mut Frame) -> [Rect; 2] {
         let area = f.area();
         let Some(grid) = self.editor_area() else {
@@ -155,6 +158,7 @@ impl App {
             Focus::Outline => false,
         } && self.prompt.is_none()
             && self.picker.is_none()
+            && self.finder.is_none()
             && self.notice.is_empty();
         let remote = self
             .remote
@@ -170,6 +174,16 @@ impl App {
                 line.push_span(format!("   {status}").fg(SUBTEXT0));
             }
             line
+        } else if let Some(panel) = &self.finder {
+            let mut left = Line::from(" FIND ".bg(SELECT_BG).fg(AQUA).bold());
+            left.push_span("  ");
+            let hint = match r.width {
+                0..=29 => "Esc back",
+                30..=57 => "Enter open   Esc back",
+                _ => panel.hint(),
+            };
+            left.spans.extend(hint_spans(hint));
+            left
         } else if let Some((prompt, txt)) = &self.prompt {
             let label = match prompt {
                 Prompt::Host(cmd) => cmd.label(),
@@ -265,7 +279,7 @@ impl App {
         );
         let right = if self.prompt.is_some()
             || !self.notice.is_empty()
-            || searching && left.width() + info.len() > r.width as usize
+            || (searching || self.finder.is_some()) && left.width() + info.len() > r.width as usize
         {
             0
         } else {
@@ -284,93 +298,6 @@ impl App {
                 Rect::new(r.right() - right, r.y, right, 1),
             )
         }
-    }
-    fn help(&self, f: &mut Frame) {
-        let r = f.area();
-        let w = r.width.min(80);
-        let rows = [
-            (
-                "j/k   u/d   b/f",
-                "Line, half page, page · gg / G start, end",
-            ),
-            ("F   Space fa", "Follow visible link / find anchor"),
-            ("Read   s / Enter", "File source / fold HTML details"),
-            ("SSH   Space E / c", "Remote editor / resolve conflict"),
-            ("Ctrl+o   Ctrl+i / Tab", "Older / newer jump"),
-            (
-                "Space h / a / Tab",
-                "Hosts / manage hosts / switch to files",
-            ),
-            ("Space e / o", "File explorer / Outline"),
-            ("Space j/k   Space w", "Next / previous tab · close tab"),
-            ("Space ff / fb / fl", "Find files / buffers / live grep"),
-            (
-                "Alt h/j/k/l   Ctrl+w",
-                "Move · Ctrl+w v/s split · q close · o only",
-            ),
-            ("i → j/k → i → i", "Select block → Normal → insert"),
-            ("Block / visual   zz", "Center the current block"),
-            ("Block   o / O", "Insert new block below / above"),
-            ("jk in insert · Esc / q", "Normal → save & select → read"),
-            ("v / V / Ctrl+v   y", "Visual / line / rectangle · yank"),
-            (":w    :q!", "Save · discard changes since last write"),
-            ("Ctrl+e", "Edit the whole file with $EDITOR"),
-            (
-                "m   n/p   s   q/m",
-                "Preview · next/previous · source · back",
-            ),
-            (
-                "CSV/TSV   hjkl w Enter y",
-                "Move · layout · inspect · copy field",
-            ),
-            (
-                "Media   y / c / Y",
-                "File or PNG · path/source · view/frame",
-            ),
-            ("Read   v / y", "Select blocks visually / yank visible code"),
-            (
-                "Block   v   j/k   Esc",
-                "Toggle visual · extend selection · cancel",
-            ),
-            (
-                "Block   d y p   u r",
-                "Delete, copy, paste below · undo, redo",
-            ),
-            (
-                "Files   h/l   o   s",
-                "Parent / child · open · set folder as root",
-            ),
-            ("a r y x p d", "New, rename, copy, cut, paste, delete"),
-            ("Y / X", "Cancel pending copy or cut"),
-            (
-                "Read / Files   /   n/N",
-                "Find in document or expanded tree · next/prev",
-            ),
-            ("Space l", "Clear highlights in the focused pane"),
-            ("Files   . / I", "Toggle dotfiles / Git-ignored entries"),
-            (
-                "cc cd cf cn cr",
-                "Path, directory, filename, stem, relative path",
-            ),
-            ("Outline h/l Tab o/Enter", "Fold / expand, preview, jump"),
-            ("q   Q", "Close pane · quit reader"),
-        ];
-        let h = r.height.min(rows.len() as u16 + 2);
-        let rect = Rect::new((r.width - w) / 2, (r.height - h) / 2, w, h);
-        let lines: Vec<_> = rows
-            .into_iter()
-            .map(|(k, s)| Line::from(vec![format!("  {k:<24}").fg(MINT), s.fg(SUBTEXT1)]))
-            .collect();
-        f.render_widget(Clear, rect);
-        f.render_widget(
-            Paragraph::new(lines).block(
-                Block::bordered()
-                    .border_type(BorderType::Rounded)
-                    .border_style(OVERLAY1)
-                    .title("  PTV    ·    Press any key to return  ".fg(SAPPHIRE)),
-            ),
-            rect,
-        )
     }
     fn prepare_selection(&mut self) {
         // Coalesce fast selection changes. Never start an editor for a read-only visit.
@@ -439,6 +366,8 @@ impl App {
         self.page_mut().edit_rect = Rect::default();
         let area = f.area();
         if area.width < 12 || area.height < 4 {
+            self.finder = None;
+            self.page_mut().rect = Rect::default();
             f.render_widget("PTV", area);
             return;
         }
@@ -620,14 +549,26 @@ impl App {
         } else if self.draw_hive(f) || self.draw_manager(f) {
             images.clear()
         }
-        if self.help {
+        if let Some(help) = &mut self.help {
             images.clear();
-            self.help(f)
+            help.draw(f)
         }
         self.library
             .renderer
             .plugins()
             .apply_cells(&mut f.buffer_mut().content);
+        if let Some(finder) = &mut self.finder {
+            match finder.draw(f, self.pages[&self.win].rect) {
+                Ok(area) => images.retain(|p| !p.area.intersects(area)),
+                Err(e) => {
+                    self.finder = None;
+                    self.notice = e.to_string();
+                    let bar = Rect::new(0, area.height - 1, area.width, 1);
+                    f.render_widget(Clear, bar);
+                    self.footer(f, bar);
+                }
+            }
+        }
         if editing && let Some(area) = self.editor_area() {
             let e = self.editor.as_mut().unwrap();
             if let Err(err) = e.resize(area.width, area.height) {

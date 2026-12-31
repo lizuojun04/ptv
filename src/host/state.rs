@@ -9,7 +9,8 @@ pub(super) struct Database {
     pub aliases: BTreeMap<String, String>,
     pub known: BTreeMap<String, String>,
     pub last: Option<(String, u64)>,
-    next: u64,
+    #[serde(rename = "next")]
+    next_revision: u64,
     windows: BTreeMap<u64, Window>,
 }
 impl Database {
@@ -25,12 +26,15 @@ impl Database {
                 aliases: BTreeMap::new(),
                 known: BTreeMap::new(),
                 last: None,
-                next: 0,
+                next_revision: 0,
                 windows: BTreeMap::new(),
             },
             Err(e) => return Err(e),
         };
         db.epoch += 1;
+        if let Some(latest) = db.windows.values().map(|w| w.revision).max() {
+            db.next_revision = db.next_revision.max(latest + 1);
+        }
         db.store()?;
         Ok(db)
     }
@@ -54,15 +58,27 @@ impl Database {
             .get(&n)
             .ok_or_else(|| io::Error::from_raw_os_error(2))
     }
+    // A delayed save for a removed window must not overwrite its replacement.
+    fn revision(&mut self) -> u64 {
+        let revision = self.next_revision;
+        self.next_revision += 1;
+        revision
+    }
     fn create(&mut self, view: View) -> u64 {
-        let number = self.next;
-        self.next += 1;
+        let mut number = 0;
+        for &occupied in self.windows.keys() {
+            if occupied != number {
+                break;
+            }
+            number += 1;
+        }
+        let revision = self.revision();
         self.windows.insert(
             number,
             Window {
                 number,
                 name: String::new(),
-                revision: 0,
+                revision,
                 view,
             },
         );
@@ -136,8 +152,9 @@ impl Database {
                     // A stale reader must never silently replace another client's session.
                     self.create(*view)
                 } else {
+                    let revision = self.revision();
                     let w = self.windows.get_mut(&n).unwrap();
-                    w.revision += 1;
+                    w.revision = revision;
                     w.view = *view;
                     n
                 }
@@ -287,5 +304,57 @@ impl State {
             nodes,
             last: self.db.last.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reuse_smallest_gap_without_accepting_a_stale_save() {
+        let mut db = Database {
+            id: "local".into(),
+            name: String::new(),
+            epoch: 1,
+            next_revision: 0,
+            aliases: BTreeMap::new(),
+            known: BTreeMap::new(),
+            last: None,
+            windows: BTreeMap::new(),
+        };
+        let root = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let open = || Op::New(root.clone());
+        for i in 0..7 {
+            assert_eq!(db.change(open()).unwrap().unwrap().number, i);
+        }
+        let mut gaps = db.clone();
+        for i in [1, 3, 5] {
+            gaps.change(Op::Delete(i)).unwrap();
+        }
+        for i in [1, 3, 5, 7] {
+            assert_eq!(gaps.change(open()).unwrap().unwrap().number, i);
+        }
+
+        let old = db.get(0).unwrap().clone();
+        for i in [0, 1, 3, 5] {
+            db.change(Op::Delete(i)).unwrap();
+        }
+        let replacement = db.change(open()).unwrap().unwrap();
+        assert_eq!(replacement.number, 0);
+        assert_ne!(replacement.revision, old.revision);
+        let mut edit = old.view;
+        edit.side.outline = true;
+        let restored = db
+            .change(Op::Save(0, old.revision, Box::new(edit)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored.number, 1);
+        assert_eq!(db.get(0).unwrap().view, replacement.view);
+        assert_eq!(db.change(open()).unwrap().unwrap().number, 3);
+        assert_eq!(db.change(open()).unwrap().unwrap().number, 5);
     }
 }

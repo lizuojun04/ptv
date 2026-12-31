@@ -1,6 +1,5 @@
 use super::{Change, Update};
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as Mods};
-use ratatui::style::Modifier;
 use ratatui::{
     prelude::*,
     widgets::{Clear, Paragraph},
@@ -8,15 +7,12 @@ use ratatui::{
 use rustix::{
     event::{PollFd, PollFlags, poll},
     fs::{self, CWD, Mode, OFlags},
-    process,
-    pty::{self, OpenptFlags},
-    termios::{Winsize, tcsetwinsize},
 };
 use serde_json::Value;
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    os::unix::fs::PermissionsExt,
     process::{Child, Command, Stdio},
     time::Duration,
 };
@@ -41,14 +37,6 @@ pub struct Vim {
     pub mode_changed: bool,
 }
 
-fn size(w: u16, h: u16) -> Winsize {
-    Winsize {
-        ws_row: h,
-        ws_col: w,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    }
-}
 impl Drop for Vim {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -73,13 +61,7 @@ impl Vim {
             OFlags::RDWR | OFlags::CLOEXEC | OFlags::NONBLOCK,
             Mode::empty(),
         )?);
-        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
-        let tty = File::from(pty::openpt(flags)?);
-        pty::grantpt(&tty)?;
-        pty::unlockpt(&tty)?;
-        let slave = pty::ioctl_tiocgptpeer(&tty, flags)?;
-        tcsetwinsize(&tty, size(w, h))?;
-        fs::fcntl_setfl(&tty, OFlags::NONBLOCK)?;
+        let (tty, slave) = crate::pty::open(w, h)?;
         let mut command = Command::new("vim");
         command
             .args([
@@ -101,15 +83,7 @@ impl Vim {
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave));
-        // Only async-signal-safe operations between fork and exec. fd 0 now
-        // refers to the private slave, not ptv's own controlling terminal.
-        unsafe {
-            command.pre_exec(|| {
-                process::setsid()?;
-                process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
-                Ok(())
-            });
-        }
+        crate::pty::control(&mut command, 0);
         Ok(Self {
             child: command.spawn()?,
             dir,
@@ -157,7 +131,7 @@ impl Vim {
     }
     pub fn resize(&mut self, w: u16, h: u16) -> io::Result<()> {
         if self.size != (w, h) {
-            tcsetwinsize(&self.tty, size(w, h))?;
+            crate::pty::resize(&self.tty, w, h)?;
             self.terminal.set_size(h, w);
             self.size = (w, h);
         }
@@ -338,36 +312,7 @@ impl Vim {
             return r;
         }
         let screen = self.terminal.screen();
-        for y in 0..r.height {
-            for x in 0..r.width {
-                let Some(cell) = screen.cell(y, x) else {
-                    continue;
-                };
-                let dest = &mut f.buffer_mut()[(r.x + x, r.y + y)];
-                if cell.has_contents() {
-                    dest.set_symbol(&cell.contents());
-                }
-                dest.set_fg(color(cell.fgcolor()))
-                    .set_bg(color(cell.bgcolor()));
-                for (on, m) in [
-                    (cell.bold(), Modifier::BOLD),
-                    (cell.italic(), Modifier::ITALIC),
-                    (cell.underline(), Modifier::UNDERLINED),
-                    (cell.inverse(), Modifier::REVERSED),
-                ] {
-                    if on {
-                        dest.modifier.insert(m);
-                    }
-                }
-            }
-        }
+        crate::pty::draw(screen, f.buffer_mut(), r);
         r
-    }
-}
-fn color(c: vt100::Color) -> Color {
-    match c {
-        vt100::Color::Default => Color::Reset,
-        vt100::Color::Idx(i) => Color::Indexed(i),
-        vt100::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
     }
 }

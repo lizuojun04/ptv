@@ -10,10 +10,7 @@ pub enum Action {
     Editor,
     RemoteEditor,
     Merge,
-    Files,
-    Buffers,
-    Text,
-    Anchors,
+    Find(picker::Find),
 }
 pub enum Choice {
     File(PathBuf, usize),

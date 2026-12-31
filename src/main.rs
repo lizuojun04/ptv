@@ -12,6 +12,7 @@ mod layout;
 mod page;
 mod palette;
 mod progress;
+mod pty;
 mod search;
 mod tree;
 mod visual;
@@ -101,49 +102,29 @@ fn run(app: &mut app::App) -> io::Result<()> {
     while !app.exit {
         dirty |= app.tick();
         if let Some(action) = app.action.take() {
-            graphics.clear(term.backend_mut())?;
-            drop(Screen);
-            let buffers = app
-                .docs
-                .values()
-                .filter(|d| d.stamp.is_some())
-                .map(|d| d.path.clone())
-                .collect::<Vec<_>>();
-            prepare |= matches!(action, external::Action::Editor);
-            let file = app.editor_file().to_owned();
+            let handoff = !matches!(action, external::Action::Find(_));
+            if handoff {
+                graphics.clear(term.backend_mut())?;
+                drop(Screen);
+            }
             let result = match action {
-                external::Action::Editor => app.full_editor(&file, &mut warm).map(|_| None),
-                external::Action::RemoteEditor => app.host_edit().map(|_| None),
-                external::Action::Merge => app.merge_file().map(|_| None),
-                _ => external::picker::run(
-                    action,
-                    app.root(),
-                    if matches!(action, external::Action::Anchors) {
-                        &app.doc().path
-                    } else {
-                        app.editor_file()
-                    },
-                    buffers.iter().map(PathBuf::as_path),
-                    &app.doc().anchors,
-                ),
-            };
-            start()?;
-            term.clear()?;
-            display = display::Display::default();
-            app.refresh();
-            if let Err(e) = result.and_then(|res| match res {
-                Some(external::Choice::File(p, line)) => app.open(&p, line),
-                Some(external::Choice::Anchor(id)) => {
-                    if let Some(i) = app.doc().anchors.find(&id) {
-                        app.go_anchor(i)
-                    } else {
-                        app.notice = "Anchor no longer available".into()
-                    }
-                    Ok(())
+                external::Action::Find(kind) => app.start_finder(kind),
+                external::Action::Editor => {
+                    prepare = true;
+                    let file = app.editor_file().to_owned();
+                    app.full_editor(&file, &mut warm)
                 }
-                None => Ok(()),
-            }) {
-                app.notice = e.to_string()
+                external::Action::RemoteEditor => app.host_edit(),
+                external::Action::Merge => app.merge_file(),
+            };
+            if handoff {
+                start()?;
+                term.clear()?;
+                display = display::Display::default();
+                app.refresh();
+            }
+            if let Err(e) = result {
+                app.notice = e.to_string();
             }
             dirty = true;
         }
@@ -163,13 +144,17 @@ fn run(app: &mut app::App) -> io::Result<()> {
                 warm = external::Warm::start();
                 prepare = false;
             }
+        } else if repaint && app.finder.is_some() {
+            display.update_finder(&mut term, app)?;
+            display.flush(term.backend_mut(), app)?;
         } else if repaint && app.editing() {
             display.update_editor(&mut term, app)?;
             display.flush(term.backend_mut(), app)?;
         }
         if app.wait_input()? {
             let input = event::read()?;
-            let forwarded = app.editing() && matches!(input, Event::Key(_) | Event::Paste(_));
+            let forwarded = (app.editing() || app.finder.is_some())
+                && matches!(input, Event::Key(_) | Event::Paste(_));
             let result = match input {
                 Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
                 Event::Paste(s) => app.paste(s),

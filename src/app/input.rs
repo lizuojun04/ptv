@@ -42,6 +42,16 @@ impl App {
         self.selection_before = None;
         self.paint_files = false;
         let key = k.code;
+        if let Some(finder) = &mut self.finder {
+            finder.key(k);
+            return Ok(());
+        }
+        if let Some(help) = &mut self.help {
+            if !help.key(key) {
+                self.help = None;
+            }
+            return Ok(());
+        }
         if self.editing() {
             return self.editor.as_mut().unwrap().key(k);
         }
@@ -98,10 +108,6 @@ impl App {
             } else if !v.key(k) {
                 self.preview = None
             }
-            return Ok(());
-        }
-        if self.help {
-            self.help = false;
             return Ok(());
         }
         if self.prompt.is_some() {
@@ -174,15 +180,16 @@ impl App {
                 return Ok(());
             }
             " f" => {
+                use external::picker::Find;
                 self.action = match key {
-                    Char('f') => Some(Action::Files),
-                    Char('b') => Some(Action::Buffers),
-                    Char('l') => Some(Action::Text),
+                    Char('f') => Some(Action::Find(Find::Files)),
+                    Char('b') => Some(Action::Find(Find::Buffers)),
+                    Char('l') => Some(Action::Find(Find::Text)),
                     Char('a') if self.doc().anchors.entries().is_empty() => {
                         self.notice = "No anchors".into();
                         None
                     }
-                    Char('a') => Some(Action::Anchors),
+                    Char('a') => Some(Action::Find(Find::Anchors)),
                     _ => None,
                 };
                 return Ok(());
@@ -279,7 +286,7 @@ impl App {
         }
         match key {
             Char(' ') => self.prefix(" "),
-            Char('?') => self.help = true,
+            Char('?') => self.help = Some(help::Help::default()),
             Char('Q') => self.exit = true,
             Char('g') => {
                 self.prefix("g");

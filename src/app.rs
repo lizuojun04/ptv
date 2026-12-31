@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod blocks;
+mod help;
 mod input;
 mod navigation;
 mod outline;
@@ -55,8 +56,9 @@ pub struct App {
     editor: Option<Editor>,
     edit_span: Option<EditSpan>,
     picker: Option<PathBuf>,
+    pub finder: Option<external::picker::Panel>,
     prompt: Option<(Prompt, String)>,
-    help: bool,
+    help: Option<help::Help>,
     hints: Option<crate::page::Hints>,
     browsers: Vec<std::process::Child>,
     pub notice: String,
@@ -118,6 +120,7 @@ impl App {
             editor: None,
             edit_span: None,
             picker: None,
+            finder: None,
             prompt: None,
             notice: String::new(),
             prefix: String::new(),
@@ -130,7 +133,7 @@ impl App {
             watch: Watch::new(),
             action: None,
             exit: false,
-            help: false,
+            help: None,
             hints: None,
             browsers: vec![],
         })
@@ -471,8 +474,52 @@ impl App {
         }
         Ok(())
     }
+    pub fn start_finder(&mut self, kind: external::picker::Find) -> io::Result<()> {
+        let file = if kind == external::picker::Find::Anchors {
+            &self.doc().path
+        } else {
+            self.editor_file()
+        };
+        self.finder = Some(external::picker::start(
+            kind,
+            self.root(),
+            file,
+            self.docs
+                .values()
+                .filter(|d| d.stamp.is_some())
+                .map(|d| d.path.as_path()),
+            &self.doc().anchors,
+            self.page().rect,
+        )?);
+        Ok(())
+    }
+
+    fn poll_finder(&mut self) -> io::Result<bool> {
+        let Some(panel) = self.finder.as_mut() else {
+            return Ok(false);
+        };
+        let std::task::Poll::Ready(result) = panel.poll(&mut self.grid_dirty)? else {
+            return Ok(false);
+        };
+        self.finder = None;
+        match result {
+            Some(external::Choice::File(p, line)) => self.open(&p, line)?,
+            Some(external::Choice::Anchor(id)) => {
+                let idx = self
+                    .doc()
+                    .anchors
+                    .find(&id)
+                    .ok_or_else(|| io::Error::other("Anchor no longer available"))?;
+                self.go_anchor(idx);
+            }
+            None => (),
+        }
+        Ok(true)
+    }
     pub fn paste(&mut self, s: String) -> io::Result<()> {
-        if self.editing() {
+        if let Some(panel) = &mut self.finder {
+            panel.paste(&s);
+        } else if self.editing() {
             self.editor.as_mut().unwrap().paste(&s)?
         } else if let Some((_, s0)) = &mut self.prompt {
             s0.push_str(s.trim_end_matches(['\n', '\r']))
@@ -557,6 +604,14 @@ impl App {
                 }
             }
         }
+        match self.poll_finder() {
+            Ok(changed) => redraw |= changed,
+            Err(e) => {
+                self.finder = None;
+                self.notice = e.to_string();
+                redraw = true;
+            }
+        }
         if redraw {
             self.paint_files = false;
             self.selection_before = None;
@@ -581,7 +636,12 @@ impl App {
         if let Some(at) = self.prepare_at {
             delay = delay.min(at.saturating_duration_since(Instant::now()));
         }
-        if let Some(e) = &self.editor {
+        if let Some(panel) = &self.finder {
+            if !event::poll(Duration::ZERO)? {
+                panel.wait(delay)?;
+            }
+            event::poll(Duration::ZERO)
+        } else if let Some(e) = &self.editor {
             if event::poll(Duration::ZERO)? {
                 return Ok(true);
             }

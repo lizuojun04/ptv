@@ -62,7 +62,12 @@ pub struct Display {
 impl Display {
     // The diff can end on any cell, even when only the footer changed.
     pub fn flush(&mut self, out: &mut impl io::Write, app: &App) -> io::Result<()> {
-        if let Some((pos, mode)) = app.editor_cursor() {
+        let cursor = if let Some(panel) = &app.finder {
+            panel.cursor().map(|p| (p, "insert"))
+        } else {
+            app.editor_cursor()
+        };
+        if let Some((pos, mode)) = cursor {
             let style = match mode {
                 "insert" | "cmdline" | "cmdline_normal" | "cmdline_insert" => {
                     SetCursorStyle::SteadyBar
@@ -112,6 +117,15 @@ impl Display {
         std::mem::swap(&mut next, &mut self.last);
         *term.current_buffer_mut() = next;
         Ok(Some(viewport))
+    }
+
+    pub fn update_finder(
+        &mut self,
+        term: &mut Terminal<impl Backend>,
+        app: &mut App,
+    ) -> io::Result<()> {
+        let area = app.paint_finder(&mut term.get_frame())?;
+        self.update_regions(term, [area])
     }
 
     pub fn update_editor(

@@ -21,7 +21,7 @@ make install
 ~/.local/bin/ptv README.md
 ```
 
-`make release` 生成 `target/x86_64-unknown-linux-musl/release/ptv`。只需把这个文件放入目标机器的 `PATH`。`make check` 运行格式、Clippy 和测试，测试会调用真正的 Neovim。 `make smoke` 通过伪终端检查静态发布版的刷新、块编辑、快速退出、标签和外部编辑器交接，并用真实 fzf 检查宽窄窗口下的文件、缓冲区和全文搜索。需要 Python 3、Neovim、fzf 和 ripgrep。媒体测试使用 FFmpeg、ffprobe、curl、系统字体和本机回环 HTTP 服务，无需外网。
+`make release` 生成 `target/x86_64-unknown-linux-musl/release/ptv`。只需把这个文件放入目标机器的 `PATH`。`make check` 运行格式、Clippy 和测试，测试会调用真正的 Neovim。 `make smoke` 通过伪终端检查静态发布版的刷新、块编辑、快速退出、标签和外部编辑器交接，并用 tmux 和真实 fzf 检查宽窄窗口、分屏、文件、缓冲区、锚点和全文搜索。需要 Python 3、Neovim、tmux、fzf 和 ripgrep。媒体测试使用 FFmpeg、ffprobe、curl、系统字体和本机回环 HTTP 服务，无需外网。
 
 阅读本地 Markdown 和静态图片可以直接运行。按需在运行 ptv 的主机安装下面的命令。
 
@@ -41,7 +41,9 @@ sudo apt install neovim  # 或 sudo apt install vim
 
 阅读窗口两侧各留两列空白，每个分屏单独计算换行。大纲中，`` 表示已展开，`` 表示已折叠，`├` 和 `└` 标出末级标题。整行高亮指示大纲光标，绿色标题标记正文所在章节。按 `Space o` 打开后可直接操作大纲，`Alt h` 回到正文，`Alt l` 回到右侧大纲。
 
-查找沿用当前环境的 `FZF_DEFAULT_OPTS` 和 fzf 支持的 `FZF_DEFAULT_OPTS_FILE`。宽窗口左右分栏，窄窗口上下分栏。预览优先调用 `bat` 或 `batcat`，复用其主题。没有安装时显示带行号的纯文本。全文查找支持 ripgrep 正则，按回车跳到匹配行所在的块。
+按 `?` 查看快捷键表。用 `j/k` 滚动、`b/f` 翻页、`g/G` 到达首尾，按 `Esc` 返回。
+
+`Space ff`、`Space fb`、`Space fl`、`Space fa` 在当前正文分屏底部打开搜索面板，占正文高度的 40%（四舍五入），保留文件树、大纲和其他分屏。按 `Esc` 取消，`Enter` 打开选中项或跳转。查找沿用当前环境的 `FZF_DEFAULT_OPTS` 和 fzf 支持的 `FZF_DEFAULT_OPTS_FILE`。宽窗口左右分栏，窄窗口上下分栏。预览优先调用 `bat` 或 `batcat`，复用其主题。没有安装时显示带行号的纯文本。全文查找支持 ripgrep 正则，按回车跳到匹配行所在的块。
 
 ## Hosts 和窗口
 
@@ -80,7 +82,7 @@ ptv disconnect qh01         # 断开并取消此别名的自动重连
 
 一条 SSH 连接的两端都能传播 Host 身份、名称和连接关系。相连的节点最终看到相同的在线拓扑。离线节点保留上次的名字。` Online` 表示已发现但尚未直接授权，按回车从列表选择该机器的 SSH 别名。只有发起 SSH 连接的一侧能读取对端窗口和文件，连接关系不会传递读写权限。
 
-窗口编号在所属 Host 内独立递增。关闭客户端或切换窗口后，根目录、标签页、各分屏的活动标签和阅读位置、文件树展开状态与大纲折叠状态保存在所属 Host。打开同一窗口的客户端各自滚动。如果保存时发现另一个客户端已经修改过窗口，新视图会另存为不同编号。离线退出时，未送达的窗口状态暂存在本机，直连恢复后同步。窗口快照不包含编辑器里尚未保存的输入。
+每台 Host 独立分配窗口编号，从 0 起选择最小的空闲编号。例如已有 0、2、4、6 时，下一个新窗口使用 1。移除窗口后，其他窗口的编号保持不变。关闭客户端或切换窗口后，根目录、标签页、各分屏的活动标签和阅读位置、文件树展开状态与大纲折叠状态保存在所属 Host。打开同一窗口的客户端各自滚动。如果保存时发现另一个客户端已经修改过窗口，新视图会另存为不同编号。离线退出时，未送达的窗口状态暂存在本机，直连恢复后同步。窗口快照不包含编辑器里尚未保存的输入。
 
 Host 默认将身份、连接和窗口写入 `~/.local/state/ptv/host.json`，遵循 `XDG_STATE_HOME`。用 `PTV_HOME` 可以单独指定 Host 状态目录和套接字目录。退出最后一个客户端后 Host 仍在后台维护连接。`ptv serve` 可在前台运行，`ptv stop` 停止本机 Host，后续客户端访问或其他节点重新连入会再次启动。
 

@@ -104,15 +104,27 @@ exec "$BINARY" --bridge
         wait(lambda: all(topology(key, "Mountain") for key in "abc"))
         start("a", "b:docs/read.txt", "b:docs/test.md")
         wait("Line 1")
+        send("Space", "ff", "test.md")
+        wait("Find files")
+        wait("Peer test")
+        assert "Line 1" in screen() and "Host-b:" in screen()
+        send("Escape")
+        wait("READ")
+        send("Space", "fl", "Peer")
+        wait("Live grep")
+        wait("test.md:1:3:")
+        send("Escape")
+        wait("READ")
         send("100j", "C-w", "v", "Space", "j", "Space", "h")
         wait("HOSTS")
         wait("2 tabs")
+        assert not any(row.startswith("▎") for row in screen().splitlines() if "2 tabs" in row)
         wait("Line 101")
         wait("Peer test")
         send("H")
         wait("Hive")
         send("q", "r", "C-u", "Research", "Enter")
-        wait("Research")
+        wait(lambda: any("Research" in r and "2 tabs" in r for r in screen().splitlines()))
         send("n", "Enter")
         wait("0 tabs")
         wait("Open a file")
@@ -175,9 +187,9 @@ exec "$BINARY" --bridge
         wait("Concurrent changes")
         quit_ui()
         windows = db("b")["windows"]
-        assert set(windows) == {"0", "2"}
+        assert set(windows) == {"0", "1"}
         assert windows["0"]["view"]["panes"]["1"]["positions"]["0"][0] == 152
-        assert windows["2"]["view"]["panes"]["1"]["positions"]["0"][0] == 170
+        assert windows["1"]["view"]["panes"]["1"]["positions"]["0"][0] == 170
         cli("a", "name", "")
         assert os.uname().nodename in cli("a", "hosts")
         cli("a", "disconnect", "b")

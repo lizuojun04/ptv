@@ -423,3 +423,32 @@ fn hidden_subtrees_and_cancelled_file_transfers() {
     assert!(app.tree.clipboard.is_none() && app.prompt.is_none());
     assert_eq!(fs::read_to_string(folder.join("inner")).unwrap(), "content");
 }
+
+#[test]
+fn help_table_displays_over_wide_text_and_scrolls_on_short_screens() {
+    use unicode_width::UnicodeWidthStr;
+    let (_dir, mut app) = setup(&"汉字".repeat(2000));
+    let before = screen(&mut app);
+    keys(&mut app, "?");
+    for w in [119, 120, 121, 122, 64, 38] {
+        let b = draw(&mut app, w, 18);
+        let left = w.saturating_sub(94) / 2;
+        for y in 0..18 {
+            assert!(matches!(b[(left, y)].symbol(), "╭" | "│" | "├" | "╰"));
+            if left > 0 {
+                assert!(b[(left - 1, y)].symbol().width() <= 1);
+            }
+        }
+    }
+    let start = screen(&mut app);
+    for header in ["Area", "Keys", "Action"] {
+        assert!(start.contains(header));
+    }
+    keys(&mut app, "G");
+    assert!(screen(&mut app).contains("Outline"));
+    keys(&mut app, "g");
+    assert_eq!(screen(&mut app), start);
+    key(&mut app, Esc, Mods::NONE);
+    assert!(app.help.is_none());
+    assert_eq!(screen(&mut app), before);
+}

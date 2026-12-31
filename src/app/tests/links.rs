@@ -168,7 +168,10 @@ fn update_reindexes_targets_and_preserves_jump_origins() {
     keys(&mut a, "Fa");
     assert!(marked(&mut a).contains("New"));
     keys(&mut a, " fa");
-    assert!(matches!(a.action, Some(Action::Anchors)));
+    assert!(matches!(
+        a.action,
+        Some(Action::Find(external::picker::Find::Anchors))
+    ));
 }
 
 #[test]
