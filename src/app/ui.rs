@@ -149,11 +149,11 @@ impl App {
             }
             .to_owned()
         };
-        let searching = self.focus == Focus::Tree
-            && !self.hosts_active()
-            && self.tree.has_search()
-            && self.prefix != "c"
-            && self.prompt.is_none()
+        let searching = match self.focus {
+            Focus::Tree => !self.hosts_active() && self.tree.has_search() && self.prefix != "c",
+            Focus::Page(_) => page.has_search() && !self.editing() && self.hints.is_none(),
+            Focus::Outline => false,
+        } && self.prompt.is_none()
             && self.picker.is_none()
             && self.notice.is_empty();
         let remote = self
@@ -161,7 +161,11 @@ impl App {
             .as_ref()
             .map(|r| r.session.status(&doc.path, self.editing()));
         let left = if searching {
-            let mut line = self.tree.find_bar(self.left.width);
+            let mut line = if self.focus == Focus::Tree {
+                self.tree.find_bar(self.left.width)
+            } else {
+                page.find_bar(&mode, (r.width / 3).clamp(25, 48).min(r.width))
+            };
             if let Some(status) = remote {
                 line.push_span(format!("   {status}").fg(SUBTEXT0));
             }
@@ -216,14 +220,15 @@ impl App {
                     _ if page.reader.cursor().is_some() => {
                         "j/k move   v visual   i source   o/O below/above   d/y/p delete/copy/paste   u/r undo/redo   q back"
                     }
-                    _ if page.sheet() => "h/l columns   w wrap   i block   v visual   s source   m grid   ? help",
+                    _ if page.sheet() => "/ search   h/l columns   w wrap   i block   v visual   s source   m grid   ? help",
                     _ if doc.flow() => page.media_error.unwrap_or(
-                        "i block   v visual   F links   s source   m preview   Space o outline   ? help",
+                        "/ search   i block   v visual   F links   s source   m preview   Space o outline   ? help",
                     ),
-                    _ if doc.selectable()=>page.media_error.unwrap_or("i block   v visual   s source   m preview   ? help"),
+                    _ if doc.selectable()=>page.media_error.unwrap_or("/ search   i block   v visual   s source   m preview   ? help"),
                     _ if doc.media => page
                         .media_error
                         .unwrap_or("m preview   Space e files   ? help"),
+                    _ if self.id() != 0 => "/ search   Space e files   Space ff find   ? help",
                     _ => "Space e files   Space ff find   ? help",
                 }
             };
@@ -338,9 +343,10 @@ impl App {
             ("a r y x p d", "New, rename, copy, cut, paste, delete"),
             ("Y / X", "Cancel pending copy or cut"),
             (
-                "Files   /   n/N   Esc",
-                "Find in expanded tree · next/prev · clear",
+                "Read / Files   /   n/N",
+                "Find in document or expanded tree · next/prev",
             ),
+            ("Space l", "Clear highlights in the focused pane"),
             ("Files   . / I", "Toggle dotfiles / Git-ignored entries"),
             (
                 "cc cd cf cn cr",
@@ -369,6 +375,7 @@ impl App {
     fn prepare_selection(&mut self) {
         // Coalesce fast selection changes. Never start an editor for a read-only visit.
         self.prepare_at = (!self.editing()
+            && !self.page().finding()
             && self.page().reader.cursor().is_some()
             && self.page().reader.origin().is_none()
             && matches!(self.focus, Focus::Page(_)))

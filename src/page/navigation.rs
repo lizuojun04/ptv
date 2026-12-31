@@ -118,6 +118,7 @@ impl Page {
         let h = &doc.anchors.entries()[entry_index];
         let mut block = doc.blocks.at_or_after(h.offset);
         if self.file.expand(block) {
+            self.find.invalidate();
             self.cache.pop(&block);
         }
         if !doc.flow() {

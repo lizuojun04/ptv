@@ -18,6 +18,7 @@ pub enum Event {
     Revision(Box<Revision>),
 }
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct Link(Arc<Mutex<Option<mpsc::Sender<Call>>>>);
 pub struct Client {
     pub link: Link,

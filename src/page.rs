@@ -15,6 +15,7 @@ use std::{
 
 mod edit;
 mod file;
+mod find;
 mod navigation;
 pub use navigation::{Jump, paint_mark};
 pub use pt_reader::Anchor;
@@ -126,6 +127,7 @@ pub struct Page {
     pub jumps: navigation::History,
     cache: LruCache<usize, Block>,
     file: file::FileView,
+    find: find::Find,
     pin: Option<(Anchor, pt_render::Anchor, usize)>,
     width: usize,
     pub rect: Rect,
@@ -144,6 +146,7 @@ impl Page {
             jumps: Default::default(),
             pin: None,
             file: Default::default(),
+            find: Default::default(),
             cache: LruCache::new(384.try_into().unwrap()),
             width: 80,
             rect: Rect::default(),
@@ -169,6 +172,7 @@ impl Page {
             return;
         }
         self.history.insert(self.id, self.reader.top);
+        self.clear_find();
         self.id = id;
         self.file = Default::default();
         self.jumps.clear_marker();
@@ -233,6 +237,7 @@ impl Page {
         self.jumps.remap(id, shift);
         if self.id == id {
             self.jumps.clear_marker();
+            self.find.moved(shift);
             self.reader.remap(shift);
             if old.reading.is_some() || next.reading.is_some() {
                 self.file.reload();
@@ -454,6 +459,7 @@ impl Page {
         let selecting = edit.is_none() && self.reader.cursor().is_some();
         let w = (r.width as usize).max(1);
         if self.width != w {
+            self.find.invalidate();
             self.width = w;
             if !doc.md && !doc.media {
                 self.file.resize();
@@ -462,6 +468,9 @@ impl Page {
         }
         let n = doc.blocks.len();
         self.anchor_media(doc, lib);
+        if edit.is_none() {
+            self.locate_hit(doc, lib);
+        }
         let start = if let Some(span) = edit {
             self.edit_start(span, doc, lib)
         } else {
@@ -530,6 +539,10 @@ impl Page {
             if selecting {
                 let decoration = self.reader.decoration(i, y, size, measured.height.into());
                 selection::paint(f.buffer_mut(), self.rect.x, measured, decoration);
+            }
+            if edit.is_none() {
+                self.find
+                    .paint(f.buffer_mut(), measured, i, y, &block, &self.file);
             }
             y += size.total() as isize;
             i += 1;

@@ -4,6 +4,7 @@ mod display;
 mod doc;
 mod editor;
 mod external;
+mod find;
 mod host;
 mod workspace;
 use pt_render::{graphics, layout as rich};

@@ -86,6 +86,8 @@ impl Page {
                 body,
                 self.reader.decoration(i, y, size, body.height.into()),
             );
+            self.find
+                .paint(f.buffer_mut(), body, i, y, &view, &self.file);
         }
         Some(area)
     }

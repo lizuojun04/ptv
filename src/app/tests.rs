@@ -2,6 +2,7 @@ mod embeds;
 mod files;
 mod insert;
 mod links;
+mod page_find;
 mod scroll;
 mod shortcuts;
 mod tree_find;

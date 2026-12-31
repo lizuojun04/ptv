@@ -63,6 +63,10 @@ impl App {
             self.paint_files = true;
             return Ok(());
         }
+        if matches!(self.focus, Focus::Page(_)) && self.page().finding() {
+            self.page_mut().find_key(k);
+            return Ok(());
+        }
         if self.remote.is_some()
             && ((key == Char('E') && k.modifiers.contains(Mods::CONTROL))
                 || (key == Char('e') && k.modifiers.contains(Mods::CONTROL | Mods::SHIFT)))
@@ -133,6 +137,13 @@ impl App {
                     }
                     Char('E') if self.remote.is_some() && self.editor_file() != self.root() => {
                         self.action = Some(Action::RemoteEditor)
+                    }
+                    Char('l') if self.focus == Focus::Tree && !self.hosts_active() => {
+                        self.tree.clear_find();
+                        self.paint_files = true;
+                    }
+                    Char('l') if matches!(self.focus, Focus::Page(_)) => {
+                        self.page_mut().clear_find()
                     }
                     Char('h') => self.focus_hosts()?,
                     Char('e') => self.toggle_tree()?,
@@ -300,12 +311,16 @@ impl App {
         let selection = self.page().reader.cursor().is_some();
         let id = self.id();
         match key {
+            Char('/') if id != 0 && !self.doc().media => self.page_mut().begin_find(),
+            Char('n' | 'N') if self.page().has_search() => {
+                self.page_mut().find_next(key == Char('N'), n as usize)
+            }
             Char('F') if self.page().reader.origin().is_none() => self.start_hints(),
             Char('v' | 'q') | Esc if self.page().reader.origin().is_some() => {
                 self.page_mut().reader.collapse();
             }
             Char('v') if self.doc().selectable() => {
-                if !selection {
+                if !selection && !self.page_mut().select_hit() {
                     let page = self.pages.get_mut(&self.win).unwrap();
                     page.viewport(&self.docs[&page.id], &mut self.library)
                         .select_first();
@@ -377,7 +392,7 @@ impl App {
             Char('i') if self.doc().selectable() => {
                 if selection {
                     self.start_edit(None)?
-                } else {
+                } else if !self.page_mut().select_hit() {
                     self.page_mut().select_middle()
                 }
             }
@@ -398,10 +413,9 @@ impl App {
         Ok(())
     }
     fn tree_key(&mut self, key: KeyCode, n: isize) -> io::Result<()> {
-        if key == Char('/') || self.tree.has_search() && matches!(key, Esc | Char('n' | 'N')) {
+        if key == Char('/') || self.tree.has_search() && matches!(key, Char('n' | 'N')) {
             match key {
                 Char('/') => self.tree.begin_find(),
-                Esc => self.tree.clear_find(),
                 _ => self.tree.find_next(key == Char('N'), n as usize),
             }
             self.paint_files = true;
@@ -495,11 +509,14 @@ impl App {
                 if next.text != doc.text {
                     self.histories.remove(&id);
                 }
+                for page in self.pages.values_mut() {
+                    page.moved(id, doc, &next);
+                    if page.id == id {
+                        page.reset();
+                    }
+                }
                 *doc = next;
             }
-        }
-        for page in self.pages.values_mut() {
-            page.reset()
         }
         self.outline.reset();
         self.track_heading();

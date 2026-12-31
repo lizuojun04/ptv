@@ -479,6 +479,8 @@ impl App {
         } else if self.tree.finding() {
             self.tree.find_paste(&s);
             self.paint_files = true;
+        } else if matches!(self.focus, Focus::Page(_)) && self.page().finding() {
+            self.page_mut().find_paste(&s);
         } else {
             self.manager_paste(&s)
         }
@@ -496,7 +498,10 @@ impl App {
             redraw = true;
         }
         for p in self.pages.values_mut() {
-            redraw |= p.jumps.expire()
+            redraw |= p.jumps.expire();
+            if p.indexing() {
+                redraw |= p.index_more(&self.docs[&p.id], &self.library.renderer);
+            }
         }
         if self.preview.as_mut().is_some_and(|v| v.tick()) {
             redraw = true
@@ -560,6 +565,9 @@ impl App {
     }
     pub fn wait_input(&self) -> io::Result<bool> {
         use crossterm::event;
+        if self.pages.values().any(Page::indexing) {
+            return event::poll(Duration::ZERO);
+        }
         let mut delay = Duration::from_millis(if self.preview.is_some() {
             12
         } else if self.library.busy() {

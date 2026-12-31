@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct FileView {
-    table: Option<Table>,
-    column: usize,
+    pub(super) table: Option<Table>,
+    pub(super) column: usize,
     mode: TableMode,
     folded: HashSet<usize>,
 }
@@ -20,33 +20,43 @@ impl FileView {
     pub(super) fn expand(&mut self, i: usize) -> bool {
         self.folded.remove(&i)
     }
-    pub(super) fn block(&mut self, doc: &Doc, i: usize, w: usize, lib: &mut Library) -> Block {
+    pub(super) fn plan(&mut self, doc: &Doc, w: usize) {
+        if self.table.is_none() && matches!(doc.format(), Some(Format::Csv | Format::Tsv)) {
+            self.table = doc.reading.as_ref().unwrap().table(w as u16, self.mode);
+        }
+    }
+    pub(super) fn rows(&mut self, doc: &Doc, i: usize, w: usize) -> Option<rich::Lines> {
         if let Some(file) = &doc.reading {
             match file.format() {
                 Format::Html => {
                     if self.folded.contains(&i)
                         && let Some(label) = file.summaries.get(&i)
                     {
-                        return View::plain(rich::wrap(
+                        return Some(rich::wrap(
                             Line::from(format!(" {label}").fg(palette::MINT)),
                             w,
                         ));
                     }
                 }
                 Format::Csv | Format::Tsv => {
-                    let plan = self
-                        .table
-                        .get_or_insert_with(|| file.table(w as u16, self.mode).unwrap());
+                    self.plan(doc, w);
+                    let plan = self.table.as_ref()?;
                     self.column = self.column.min(plan.last_start());
-                    return View::plain(file.record(plan, i, self.column));
+                    return Some(file.record(plan, i, self.column));
                 }
                 Format::Json | Format::Yaml | Format::Toml => {
                     if let Some(rows) = file.tree(i, w) {
-                        return View::plain(rows);
+                        return Some(rows);
                     }
                 }
                 _ => (),
             }
+        }
+        None
+    }
+    pub(super) fn block(&mut self, doc: &Doc, i: usize, w: usize, lib: &mut Library) -> Block {
+        if let Some(rows) = self.rows(doc, i, w) {
+            return View::plain(rows);
         }
         render(doc, doc.raw(i), doc.blocks[i].bytes.start, w, lib)
     }
@@ -66,6 +76,7 @@ impl Page {
             self.file.folded.insert(i);
         }
         self.cache.pop(&i);
+        self.find.invalidate();
         if self.reader.top.block == i {
             self.reader.top.row = 0;
         }
@@ -85,6 +96,7 @@ impl Page {
         }
     }
     pub fn table_mode(&mut self) {
+        self.find.invalidate();
         self.file.mode = self.file.mode.next();
         self.file.table = None;
         self.reset()

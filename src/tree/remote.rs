@@ -37,9 +37,11 @@ impl Remote {
 }
 impl Tree {
     pub(super) fn request(&mut self, m: &Mount, focus: Option<&Path>) {
-        self.remote.focus = focus
-            .map(Path::to_owned)
-            .or_else(|| self.selected().map(Path::to_owned));
+        // A directory notification can arrive between a rename and its listing.
+        // Only explicit navigation may supersede the requested destination.
+        if let Some(path) = focus {
+            self.remote.focus = Some(path.to_owned());
+        }
         if !self.remote.fetching.is_empty() {
             self.remote.refresh = true;
             return;
@@ -86,10 +88,14 @@ impl Tree {
             false
         });
         if listed && self.remote.fetching.is_empty() {
+            let focus = self
+                .remote
+                .focus
+                .take()
+                .or_else(|| self.selected().map(Path::to_owned));
             self.nodes.clear();
             self.remote
                 .append(&self.root, 0, &self.expanded, &mut self.nodes);
-            let focus = self.remote.focus.take();
             self.filter(focus.clone());
             if self.remote.refresh {
                 self.request(&m, focus.as_deref())
@@ -101,4 +107,31 @@ impl Tree {
         }
         redraw
     }
+}
+
+#[test]
+fn refresh_does_not_overwrite_rename_target_or_a_later_search() {
+    let mount = Mount::new("test".into(), "test".into(), "/".into(), Default::default()).unwrap();
+    let mut tree = Tree::new(mount.root.clone(), true);
+    let listing = |tree: &mut Tree, files: &[&str]| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let rows = files
+            .iter()
+            .map(|name| (Path::new("/").join(name), false))
+            .collect();
+        tx.send(Ok(Reply::List(rows))).unwrap();
+        tree.remote.fetching.insert(tree.root.clone(), rx);
+        assert!(tree.poll());
+    };
+    listing(&mut tree, &["fresh.md", "long.md"]);
+    let target = mount.root.join("renamed.md");
+    tree.refresh(Some(&target)).unwrap();
+    tree.refresh(None).unwrap();
+    listing(&mut tree, &["long.md", "renamed.md"]);
+    assert_eq!(tree.selected(), Some(target.as_path()));
+    tree.begin_find();
+    tree.find_paste("long");
+    tree.find_key(crossterm::event::KeyCode::Enter.into());
+    listing(&mut tree, &["added.md", "long.md", "renamed.md"]);
+    assert_eq!(tree.selected(), Some(mount.root.join("long.md").as_path()));
 }

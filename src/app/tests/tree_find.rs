@@ -63,7 +63,7 @@ fn only_expanded_rows_match_and_only_the_text_is_colored() {
     assert_eq!(label(&a), "preview.md");
     keys(&mut a, "N");
     assert_eq!(label(&a), "view.rs");
-    key(&mut a, Esc, Mods::NONE);
+    keys(&mut a, " l");
     assert!(!a.tree.has_search());
     assert_eq!(a.focus, Focus::Tree);
     assert_eq!(label(&a), "view.rs");
@@ -185,8 +185,11 @@ fn incremental_search_matches_full_frame_and_leaves_reading_pane_untouched() {
         Enter,
         Char('n'),
         Char('N'),
-        Esc,
+        Char('l'),
     ] {
+        if k == Char('l') {
+            a.key(KeyEvent::new(Char(' '), Mods::NONE)).unwrap();
+        }
         a.key(KeyEvent::new(k, Mods::NONE)).unwrap();
         assert!(
             display
