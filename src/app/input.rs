@@ -25,7 +25,7 @@ impl App {
                 self.tree.reveal(&path)?
             }
             self.focus(Focus::Tree)
-        } else if self.focus == Focus::Tree {
+        } else if matches!(self.focus, Focus::Tree | Focus::Hosts) {
             self.focus(Focus::Page(self.win))
         }
         Ok(())
@@ -42,10 +42,6 @@ impl App {
         self.selection_before = None;
         self.paint_files = false;
         let key = k.code;
-        if let Some(finder) = &mut self.finder {
-            finder.key(k);
-            return Ok(());
-        }
         if let Some(help) = &mut self.help {
             if !help.key(key) {
                 self.help = None;
@@ -68,7 +64,23 @@ impl App {
         if self.prompt.is_none() && self.manager_key(k) {
             return Ok(());
         }
-        if self.tree.finding() {
+        if k.modifiers.contains(Mods::ALT)
+            && let Char(dir @ ('h' | 'j' | 'k' | 'l')) = key
+            && self.prompt.is_none()
+            && self.picker.is_none()
+            && self.hints.is_none()
+            && self.preview.is_none()
+        {
+            self.prefix.clear();
+            self.repeat = 0;
+            self.move_to(dir);
+            return Ok(());
+        }
+        if self.focus == Focus::Finder {
+            self.finder.as_mut().unwrap().panel.key(k);
+            return Ok(());
+        }
+        if self.focus == Focus::Tree && self.tree.finding() {
             self.tree.find_key(k);
             self.paint_files = true;
             return Ok(());
@@ -128,12 +140,6 @@ impl App {
         let prefix = std::mem::take(&mut self.prefix);
         let count = std::mem::take(&mut self.repeat);
         let n = count.max(1) as isize;
-        if k.modifiers.contains(Mods::ALT)
-            && let Char(dir @ ('h' | 'j' | 'k' | 'l')) = key
-        {
-            self.move_to(dir);
-            return Ok(());
-        }
         match prefix.as_str() {
             " " => {
                 match key {
@@ -144,7 +150,7 @@ impl App {
                     Char('E') if self.remote.is_some() && self.editor_file() != self.root() => {
                         self.action = Some(Action::RemoteEditor)
                     }
-                    Char('l') if self.focus == Focus::Tree && !self.hosts_active() => {
+                    Char('l') if self.focus == Focus::Tree => {
                         self.tree.clear_find();
                         self.paint_files = true;
                     }
@@ -214,7 +220,7 @@ impl App {
                         self.focus(Focus::Page(w))
                     }
                     Char('c' | 'q') => match self.focus {
-                        Focus::Tree => self.toggle_tree()?,
+                        Focus::Tree | Focus::Hosts => self.toggle_tree()?,
                         Focus::Outline => self.toggle_outline(),
                         _ => self.close_win(),
                     },
@@ -277,17 +283,11 @@ impl App {
             }
             return Ok(());
         }
-        if self.focus == Focus::Tree
-            && self.sidebar.is_some()
-            && (matches!(key, Tab | BackTab)
-                || self.hosts_active() && !matches!(key, Char(' ' | '?' | 'Q')))
-        {
-            return self.hosts_key(key);
-        }
         match key {
             Char(' ') => self.prefix(" "),
             Char('?') => self.help = Some(help::Help::default()),
             Char('Q') => self.exit = true,
+            _ if self.focus == Focus::Hosts => self.hosts_key(key)?,
             Char('g') => {
                 self.prefix("g");
                 self.repeat = count
@@ -309,6 +309,7 @@ impl App {
                 Focus::Page(_) => self.page_key(key, n, count)?,
                 Focus::Tree => self.tree_key(key, n)?,
                 Focus::Outline => self.outline_key(key, n),
+                Focus::Hosts | Focus::Finder => unreachable!(),
             },
         }
         Ok(())

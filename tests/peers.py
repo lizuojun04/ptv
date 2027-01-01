@@ -130,7 +130,7 @@ exec "$BINARY" --bridge
         wait("Open a file")
         assert len(db("b")["windows"]) == 2
         assert not db("a")["windows"]
-        send("Tab", "k", "Enter")
+        send("M-k", "k", "Enter")
         wait("Line 101")
         wait("Peer test")
         send("Space", "h", "k", "r", "C-u", "Lab", "Enter")

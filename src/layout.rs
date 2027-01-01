@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Focus {
+    Hosts,
+    Finder,
     Tree,
     Page(usize),
     Outline,
@@ -93,6 +95,7 @@ impl Layout {
 
 pub fn adjacent(
     current: Rect,
+    previous: Option<Focus>,
     items: impl Iterator<Item = (Focus, Rect)>,
     dir: char,
 ) -> Option<Focus> {
@@ -102,6 +105,7 @@ pub fn adjacent(
     };
     let (a, b, c, d) = axes(current);
     items
+        .filter(|(_, r)| !r.is_empty())
         .filter_map(|(focus, r)| {
             let (x, y, u, v) = axes(r);
             let distance = match dir {
@@ -113,7 +117,15 @@ pub fn adjacent(
             if overlap == 0 {
                 return None;
             }
-            Some(((distance, std::cmp::Reverse(overlap), c.abs_diff(u)), focus))
+            Some((
+                (
+                    distance,
+                    Some(focus) != previous,
+                    std::cmp::Reverse(overlap),
+                    c.abs_diff(u),
+                ),
+                focus,
+            ))
         })
         .min_by_key(|(s, _)| *s)
         .map(|(_, f)| f)

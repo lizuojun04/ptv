@@ -210,7 +210,6 @@ impl Sidebar {
                     app2.notice = std::mem::take(&mut app.notice);
                 }
                 self.nav.activate(&id, window.number);
-                self.nav.focus = false;
                 self.id = id;
                 self.window = window;
                 app2.block_register = app.block_register.take();

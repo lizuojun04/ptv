@@ -227,14 +227,23 @@ impl Panel {
             _ => "↑/↓ move   Enter open   Ctrl+U clear   Esc back",
         }
     }
-    pub fn draw(&mut self, f: &mut Frame, page: Rect) -> io::Result<Rect> {
+    pub fn rect(&self) -> Rect {
+        let area = self.area;
+        Rect::new(area.x - 1, area.y - 1, area.width + 2, area.height + 1)
+    }
+
+    pub fn resize(&mut self, page: Rect) -> io::Result<()> {
         let area = grid(page)?;
         if self.area.as_size() != area.as_size() {
             pty::resize(&self.tty, area.width, area.height)?;
             self.screen.set_size(area.height, area.width);
         }
         self.area = area;
-        let pane = Rect::new(page.x, area.y - 1, page.width, area.height + 1);
+        Ok(())
+    }
+
+    pub fn draw(&self, f: &mut Frame, focused: bool) -> Rect {
+        let pane = self.rect();
         f.render_widget(Clear, pane);
         let (title, key) = match self.action {
             Find::Files => ("Find files", "ff"),
@@ -245,7 +254,9 @@ impl Panel {
         let head = Rect::new(pane.x, pane.y, pane.width, 1);
         f.render_widget("─".repeat(head.width.into()).fg(TABLE_RULE), head);
         f.render_widget(
-            format!("   {title} ").fg(AQUA).bold(),
+            format!("   {title} ")
+                .fg(if focused { AQUA } else { SUBTEXT0 })
+                .bold(),
             Rect::new(head.x + 2, head.y, head.width - 2, 1),
         );
         if head.width >= 36 {
@@ -254,7 +265,7 @@ impl Panel {
                 Rect::new(head.right() - 12, head.y, 10, 1),
             );
         }
-        pty::draw(self.screen.screen(), f.buffer_mut(), area);
-        Ok(pane)
+        pty::draw(self.screen.screen(), f.buffer_mut(), self.area);
+        pane
     }
 }

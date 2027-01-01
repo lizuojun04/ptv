@@ -101,11 +101,12 @@ impl App {
         editor.change()?;
         Some((editor.cursor(self.editor_area()?)?, editor.mode()))
     }
-    pub fn paint_finder(&mut self, f: &mut Frame) -> io::Result<Rect> {
+    pub fn paint_finder(&self, f: &mut Frame) -> Rect {
         self.finder
-            .as_mut()
+            .as_ref()
             .unwrap()
-            .draw(f, self.pages[&self.win].rect)
+            .panel
+            .draw(f, self.finder_focused())
     }
     pub fn paint_editor(&mut self, f: &mut Frame) -> [Rect; 2] {
         let area = f.area();
@@ -144,7 +145,7 @@ impl App {
             format!("VISUAL · {}", page.reader.selected().len())
         } else {
             match self.focus {
-                Focus::Tree if self.hosts_active() => "HOSTS",
+                Focus::Hosts => "HOSTS",
                 Focus::Tree => "FILES",
                 Focus::Outline => "OUTLINE",
                 _ if page.reader.cursor().is_some() => "BLOCK",
@@ -153,12 +154,11 @@ impl App {
             .to_owned()
         };
         let searching = match self.focus {
-            Focus::Tree => !self.hosts_active() && self.tree.has_search() && self.prefix != "c",
+            Focus::Tree => self.tree.has_search() && self.prefix != "c",
             Focus::Page(_) => page.has_search() && !self.editing() && self.hints.is_none(),
-            Focus::Outline => false,
+            Focus::Outline | Focus::Hosts | Focus::Finder => false,
         } && self.prompt.is_none()
             && self.picker.is_none()
-            && self.finder.is_none()
             && self.notice.is_empty();
         let remote = self
             .remote
@@ -174,7 +174,8 @@ impl App {
                 line.push_span(format!("   {status}").fg(SUBTEXT0));
             }
             line
-        } else if let Some(panel) = &self.finder {
+        } else if self.finder_focused() {
+            let panel = &self.finder.as_ref().unwrap().panel;
             let mut left = Line::from(" FIND ".bg(SELECT_BG).fg(AQUA).bold());
             left.push_span("  ");
             let hint = match r.width {
@@ -183,6 +184,9 @@ impl App {
                 _ => panel.hint(),
             };
             left.spans.extend(hint_spans(hint));
+            if r.width >= 76 {
+                left.spans.extend(hint_spans("   Alt+k read"));
+            }
             left
         } else if let Some((prompt, txt)) = &self.prompt {
             let label = match prompt {
@@ -217,12 +221,17 @@ impl App {
                 }
             } else {
                 match self.focus {
-                    Focus::Tree if self.hosts_active()=>"Enter open  n new  r rename  d remove  a manage  x disconnect  H hive  Tab files",
+                    Focus::Hosts => {
+                        "Alt+j files  Enter open  n new  r rename  d remove  a manage  x disconnect  H hive"
+                    }
                     Focus::Tree if self.prefix == "c" => {
                         "c path   d directory   f filename   n stem   r relative"
                     }
+                    Focus::Tree if self.sidebar.is_none() => {
+                        "/ search   h/l folder   s root   . hidden   I ignored   y/x/p   ? help"
+                    }
                     Focus::Tree => {
-                        "/ search   Tab hosts   h/l folder   s root   . hidden   I ignored   y/x/p   ? help"
+                        "/ search   Alt+k hosts   h/l folder   s root   . hidden   I ignored   y/x/p   ? help"
                     }
                     Focus::Outline => "j/k move   h/l fold   Tab preview   o/Enter jump",
                     _ if page.reader.origin().is_some() => {
@@ -279,7 +288,7 @@ impl App {
         );
         let right = if self.prompt.is_some()
             || !self.notice.is_empty()
-            || (searching || self.finder.is_some()) && left.width() + info.len() > r.width as usize
+            || (searching || self.finder_focused()) && left.width() + info.len() > r.width as usize
         {
             0
         } else {
@@ -313,7 +322,7 @@ impl App {
         self.tree.draw(
             f,
             self.file_area,
-            self.focus == Focus::Tree && !self.hosts_active(),
+            self.focus == Focus::Tree,
             &self.doc().path,
         );
     }
@@ -366,7 +375,7 @@ impl App {
         self.page_mut().edit_rect = Rect::default();
         let area = f.area();
         if area.width < 12 || area.height < 4 {
-            self.finder = None;
+            self.dismiss_finder();
             self.page_mut().rect = Rect::default();
             f.render_widget("PTV", area);
             return;
@@ -424,6 +433,7 @@ impl App {
         self.layout
             .arrange(Rect::new(x, 1, w, h), &mut self.pages, &mut seps);
         self.tabs(f, Rect::new(x, 0, w, 1));
+        self.file_area = Rect::default();
         if tree > 0 {
             self.file_area = self.draw_hosts(f);
             self.draw_files(f);
@@ -436,13 +446,31 @@ impl App {
         let mut assets = vec![];
         let editing = self.editing();
         self.prepare_selection();
-        let divided = self.pages.len() > 1;
+        if self.pages.len() > 1 {
+            for (&win, p) in &mut self.pages {
+                if p.rect.is_empty() {
+                    continue;
+                }
+                p.rect.height -= 1;
+                let selected = win == self.win;
+                let label = format!(
+                    " {} {} ",
+                    if selected { "●" } else { "○" },
+                    tree::name(&self.docs[&p.id].path)
+                );
+                f.render_widget(
+                    Line::from(label)
+                        .right_aligned()
+                        .fg(if selected { MINT } else { OVERLAY1 })
+                        .bg(SELECT_BG),
+                    Rect::new(p.rect.x, p.rect.bottom(), p.rect.width, 1),
+                );
+            }
+        }
+        self.layout_finder();
         for (&win, p) in &mut self.pages {
             if p.rect.is_empty() {
                 continue;
-            }
-            if divided {
-                p.rect.height -= 1;
             }
             if p.id == 0 {
                 let mut a = p.rect;
@@ -467,21 +495,6 @@ impl App {
                         None
                     },
                 )
-            }
-            if divided {
-                let label = format!(
-                    " {} {} ",
-                    if win == self.win { "●" } else { "○" },
-                    tree::name(&self.docs[&p.id].path)
-                );
-                let selected = win == self.win;
-                f.render_widget(
-                    Line::from(label)
-                        .right_aligned()
-                        .fg(if selected { MINT } else { OVERLAY1 })
-                        .bg(SELECT_BG),
-                    Rect::new(p.rect.x, p.rect.bottom(), p.rect.width, 1),
-                );
             }
         }
         assets.extend(
@@ -509,6 +522,9 @@ impl App {
             self.hints = None;
         }
         self.footer(f, Rect::new(0, area.height - 1, area.width, 1));
+        if self.finder.is_some() {
+            self.paint_finder(f);
+        }
         if self.picker.is_some() {
             images.clear();
             for (p, letter) in self.pages.values().zip(Self::windows()) {
@@ -557,18 +573,6 @@ impl App {
             .renderer
             .plugins()
             .apply_cells(&mut f.buffer_mut().content);
-        if let Some(finder) = &mut self.finder {
-            match finder.draw(f, self.pages[&self.win].rect) {
-                Ok(area) => images.retain(|p| !p.area.intersects(area)),
-                Err(e) => {
-                    self.finder = None;
-                    self.notice = e.to_string();
-                    let bar = Rect::new(0, area.height - 1, area.width, 1);
-                    f.render_widget(Clear, bar);
-                    self.footer(f, bar);
-                }
-            }
-        }
         if editing && let Some(area) = self.editor_area() {
             let e = self.editor.as_mut().unwrap();
             if let Err(err) = e.resize(area.width, area.height) {

@@ -452,3 +452,55 @@ fn help_table_displays_over_wide_text_and_scrolls_on_short_screens() {
     assert!(app.help.is_none());
     assert_eq!(screen(&mut app), before);
 }
+
+#[test]
+fn directional_focus_uses_visible_edges_and_returns_to_the_same_split() {
+    let (_dir, mut a) = setup("# root");
+    keys(&mut a, " e");
+    for code in [Tab, BackTab] {
+        key(&mut a, code, Mods::NONE);
+        assert_eq!(a.focus, Focus::Tree);
+    }
+    key(&mut a, Char('k'), Mods::ALT);
+    assert_eq!(a.focus, Focus::Tree);
+    key(&mut a, Char('l'), Mods::ALT);
+    key(&mut a, Char('w'), Mods::CONTROL);
+    keys(&mut a, "s o");
+    for (dir, expected) in [
+        ('h', Focus::Page(1)),
+        ('k', Focus::Page(2)),
+        ('l', Focus::Outline),
+        ('h', Focus::Page(2)),
+        ('h', Focus::Tree),
+        ('l', Focus::Page(2)),
+        ('j', Focus::Page(1)),
+        ('h', Focus::Tree),
+        ('l', Focus::Page(1)),
+    ] {
+        key(&mut a, Char(dir), Mods::ALT);
+        assert_eq!(a.focus, expected);
+    }
+    keys(&mut a, " e o");
+    for dir in ['h', 'l', 'j'] {
+        key(&mut a, Char(dir), Mods::ALT);
+        assert_eq!(a.focus, Focus::Page(1));
+    }
+}
+
+#[test]
+fn moving_away_preserves_inline_search_and_routes_paste_to_the_focused_pane() {
+    let (_dir, mut a) = setup("# test");
+    keys(&mut a, " e/a");
+    key(&mut a, Char('l'), Mods::ALT);
+    keys(&mut a, "/te");
+    a.paste("st".into()).unwrap();
+    assert!(screen(&mut a).contains("/test"));
+    key(&mut a, Char('h'), Mods::ALT);
+    a.paste(".md".into()).unwrap();
+    assert!(screen(&mut a).contains("/a.md"));
+    key(&mut a, Esc, Mods::NONE);
+    key(&mut a, Char('l'), Mods::ALT);
+    assert!(screen(&mut a).contains("/test"));
+    key(&mut a, Esc, Mods::NONE);
+    assert!(!a.tree.finding() && !a.page().finding());
+}

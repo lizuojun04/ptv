@@ -62,11 +62,10 @@ pub struct Display {
 impl Display {
     // The diff can end on any cell, even when only the footer changed.
     pub fn flush(&mut self, out: &mut impl io::Write, app: &App) -> io::Result<()> {
-        let cursor = if let Some(panel) = &app.finder {
-            panel.cursor().map(|p| (p, "insert"))
-        } else {
-            app.editor_cursor()
-        };
+        let cursor = app
+            .finder_cursor()
+            .map(|p| (p, "insert"))
+            .or_else(|| app.editor_cursor());
         if let Some((pos, mode)) = cursor {
             let style = match mode {
                 "insert" | "cmdline" | "cmdline_normal" | "cmdline_insert" => {
@@ -124,7 +123,12 @@ impl Display {
         term: &mut Terminal<impl Backend>,
         app: &mut App,
     ) -> io::Result<()> {
-        let area = app.paint_finder(&mut term.get_frame())?;
+        let mut frame = term.get_frame();
+        let area = app.paint_finder(&mut frame);
+        app.library
+            .renderer
+            .plugins()
+            .apply(frame.buffer_mut(), area);
         self.update_regions(term, [area])
     }
 

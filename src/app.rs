@@ -22,6 +22,7 @@ mod help;
 mod input;
 mod navigation;
 mod outline;
+mod panes;
 pub mod windows;
 mod workspace;
 use outline::Outline;
@@ -46,6 +47,7 @@ pub struct App {
     win: usize,
     last: usize,
     focus: Focus,
+    previous: Option<Focus>,
     tree: Tree,
     outline: Outline,
     left: Rect,
@@ -56,7 +58,7 @@ pub struct App {
     editor: Option<Editor>,
     edit_span: Option<EditSpan>,
     picker: Option<PathBuf>,
-    pub finder: Option<external::picker::Panel>,
+    finder: Option<panes::Finder>,
     prompt: Option<(Prompt, String)>,
     help: Option<help::Help>,
     hints: Option<crate::page::Hints>,
@@ -105,6 +107,7 @@ impl App {
             layout: Layout::Leaf(1),
             win: 1,
             last: 1,
+            previous: None,
             focus: if tree.visible {
                 Focus::Tree
             } else {
@@ -175,19 +178,6 @@ impl App {
     }
     pub fn editing(&self) -> bool {
         self.editor.as_ref().is_some_and(|e| e.change().is_some())
-    }
-    fn focus(&mut self, f: Focus) {
-        if let Focus::Page(w) = f {
-            if self.pages[&w].id != self.id() {
-                self.outline.reset()
-            }
-            self.win = w;
-        }
-        self.focus = f;
-        if f == Focus::Outline {
-            self.outline.origin = None;
-            self.track_heading()
-        }
     }
     fn tab(&mut self, id: usize) {
         self.page_mut().open(id);
@@ -280,29 +270,6 @@ impl App {
         self.focus(Focus::Page(next));
         self.layout.remove(closing);
         self.pages.remove(&closing);
-    }
-    fn move_to(&mut self, dir: char) {
-        if matches!(
-            (self.focus, dir),
-            (Focus::Tree, 'l') | (Focus::Outline, 'h')
-        ) {
-            self.focus = Focus::Page(self.win);
-            return;
-        }
-        let r = match self.focus {
-            Focus::Page(_) => self.page().rect,
-            Focus::Tree => self.left,
-            Focus::Outline => self.right,
-        };
-        let items = self
-            .pages
-            .iter()
-            .map(|(i, p)| (Focus::Page(*i), p.rect))
-            .chain([(Focus::Tree, self.left), (Focus::Outline, self.right)])
-            .filter(|(_, r)| !r.is_empty());
-        if let Some(f) = layout::adjacent(r, items, dir) {
-            self.focus(f)
-        }
     }
     fn reload(&mut self, id: usize) -> io::Result<bool> {
         if id == 0 {
@@ -474,56 +441,14 @@ impl App {
         }
         Ok(())
     }
-    pub fn start_finder(&mut self, kind: external::picker::Find) -> io::Result<()> {
-        let file = if kind == external::picker::Find::Anchors {
-            &self.doc().path
-        } else {
-            self.editor_file()
-        };
-        self.finder = Some(external::picker::start(
-            kind,
-            self.root(),
-            file,
-            self.docs
-                .values()
-                .filter(|d| d.stamp.is_some())
-                .map(|d| d.path.as_path()),
-            &self.doc().anchors,
-            self.page().rect,
-        )?);
-        Ok(())
-    }
-
-    fn poll_finder(&mut self) -> io::Result<bool> {
-        let Some(panel) = self.finder.as_mut() else {
-            return Ok(false);
-        };
-        let std::task::Poll::Ready(result) = panel.poll(&mut self.grid_dirty)? else {
-            return Ok(false);
-        };
-        self.finder = None;
-        match result {
-            Some(external::Choice::File(p, line)) => self.open(&p, line)?,
-            Some(external::Choice::Anchor(id)) => {
-                let idx = self
-                    .doc()
-                    .anchors
-                    .find(&id)
-                    .ok_or_else(|| io::Error::other("Anchor no longer available"))?;
-                self.go_anchor(idx);
-            }
-            None => (),
-        }
-        Ok(true)
-    }
     pub fn paste(&mut self, s: String) -> io::Result<()> {
-        if let Some(panel) = &mut self.finder {
-            panel.paste(&s);
+        if self.finder_focused() {
+            self.finder.as_mut().unwrap().panel.paste(&s);
         } else if self.editing() {
             self.editor.as_mut().unwrap().paste(&s)?
         } else if let Some((_, s0)) = &mut self.prompt {
             s0.push_str(s.trim_end_matches(['\n', '\r']))
-        } else if self.tree.finding() {
+        } else if self.focus == Focus::Tree && self.tree.finding() {
             self.tree.find_paste(&s);
             self.paint_files = true;
         } else if matches!(self.focus, Focus::Page(_)) && self.page().finding() {
@@ -607,7 +532,7 @@ impl App {
         match self.poll_finder() {
             Ok(changed) => redraw |= changed,
             Err(e) => {
-                self.finder = None;
+                self.dismiss_finder();
                 self.notice = e.to_string();
                 redraw = true;
             }
@@ -636,9 +561,11 @@ impl App {
         if let Some(at) = self.prepare_at {
             delay = delay.min(at.saturating_duration_since(Instant::now()));
         }
-        if let Some(panel) = &self.finder {
+        if let Some(finder) = &self.finder
+            && !self.editing()
+        {
             if !event::poll(Duration::ZERO)? {
-                panel.wait(delay)?;
+                finder.panel.wait(delay)?;
             }
             event::poll(Duration::ZERO)
         } else if let Some(e) = &self.editor {

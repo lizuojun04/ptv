@@ -34,14 +34,18 @@ const ROWS: &[(&str, &str, &str)] = &[
         "Space j/k   Space w",
         "Next / previous tab / close tab",
     ),
-    ("Panels", "Alt+h/j/k/l", "Move focus"),
+    (
+        "Panels",
+        "Alt+h/j/k/l",
+        "Move between visible panes, including search",
+    ),
     (
         "Panels",
         "Ctrl+w v/s   q   o",
         "Split vertically / horizontally, close, keep only",
     ),
     ("Panels", "q / Q", "Close pane / quit reader"),
-    ("Hosts", "a / Tab", "Manage hosts / switch to files"),
+    ("Hosts", "a", "Manage hosts"),
     (
         "Hosts",
         "Enter   n   r   d",

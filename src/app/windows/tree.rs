@@ -15,7 +15,6 @@ enum Key {
 }
 #[derive(Default)]
 pub(super) struct Nav {
-    pub focus: bool,
     closed: bool,
     expanded: HashSet<String>,
     key: Key,
@@ -23,7 +22,6 @@ pub(super) struct Nav {
 }
 impl Nav {
     pub(super) fn select_host(&mut self, id: String) {
-        self.focus = true;
         self.closed = false;
         self.expanded.insert(id.clone());
         self.key = Key::Host(id);
@@ -183,24 +181,22 @@ impl Sidebar {
     }
 }
 impl App {
-    pub(in crate::app) fn hosts_active(&self) -> bool {
-        self.focus == Focus::Tree && self.sidebar.as_ref().is_some_and(|s| s.nav.focus)
-    }
     pub(in crate::app) fn focus_hosts(&mut self) -> io::Result<()> {
         if !self.tree.visible {
             self.tree.visible = true;
             self.tree.refresh(None)?
         }
-        self.focus(Focus::Tree);
-        if let Some(side) = &mut self.sidebar {
-            side.nav.focus = true
-        }
+        self.focus(if self.sidebar.is_some() {
+            Focus::Hosts
+        } else {
+            Focus::Tree
+        });
         Ok(())
     }
     pub(in crate::app) fn draw_hosts(&self, f: &mut Frame) -> Rect {
-        self.sidebar
-            .as_ref()
-            .map_or(self.left, |s| s.draw(f, self.left, self.hosts_active()))
+        self.sidebar.as_ref().map_or(self.left, |s| {
+            s.draw(f, self.left, self.focus == Focus::Hosts)
+        })
     }
     pub(in crate::app) fn hive_key(&mut self, key: KeyCode) -> bool {
         let Some(nav) = self.sidebar.as_mut().map(|s| &mut s.nav) else {
@@ -271,10 +267,6 @@ impl App {
         let Some(side) = &mut self.sidebar else {
             return Ok(());
         };
-        if matches!(key, Tab | BackTab) {
-            side.nav.focus = !side.nav.focus;
-            return Ok(());
-        }
         let rows = side.rows();
         let idx = side.cursor(&rows);
         let nav = &mut side.nav;
@@ -292,10 +284,7 @@ impl App {
             Char('G') => nav.key = rows.last().unwrap().clone(),
             Home | Char('g') => nav.key = Key::All,
             Char('H') => nav.map = Some(0),
-            Char('q') | Esc => {
-                nav.focus = false;
-                self.focus(Focus::Page(self.win))
-            }
+            Char('q') | Esc => self.focus(Focus::Page(self.win)),
             Char('a') => side.open_manager(None, &mut self.notice),
             Char('x') if !all => {
                 if let Some(alias) = node.direct.as_ref().or(node.aliases.first()) {
@@ -352,7 +341,6 @@ impl App {
             Enter | Char('l') | Right => {
                 if let Some(n) = num {
                     if id == side.id && side.window.number == n {
-                        nav.focus = false;
                         self.focus(Focus::Page(self.win))
                     } else {
                         let node = node.clone();

@@ -144,7 +144,7 @@ fn run(app: &mut app::App) -> io::Result<()> {
                 warm = external::Warm::start();
                 prepare = false;
             }
-        } else if repaint && app.finder.is_some() {
+        } else if repaint && app.finder_focused() {
             display.update_finder(&mut term, app)?;
             display.flush(term.backend_mut(), app)?;
         } else if repaint && app.editing() {
@@ -153,7 +153,7 @@ fn run(app: &mut app::App) -> io::Result<()> {
         }
         if app.wait_input()? {
             let input = event::read()?;
-            let forwarded = (app.editing() || app.finder.is_some())
+            let forwarded = (app.editing() || app.finder_focused())
                 && matches!(input, Event::Key(_) | Event::Paste(_));
             let result = match input {
                 Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
@@ -168,7 +168,7 @@ fn run(app: &mut app::App) -> io::Result<()> {
                 }
                 _ => continue,
             };
-            dirty = !forwarded || result.is_err();
+            dirty = !forwarded || result.is_err() || !(app.editing() || app.finder_focused());
             if let Err(e) = result {
                 app.notice = e.to_string()
             }

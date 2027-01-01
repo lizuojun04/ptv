@@ -43,7 +43,7 @@ sudo apt install neovim  # 或 sudo apt install vim
 
 按 `?` 查看快捷键表。用 `j/k` 滚动、`b/f` 翻页、`g/G` 到达首尾，按 `Esc` 返回。
 
-`Space ff`、`Space fb`、`Space fl`、`Space fa` 在当前正文分屏底部打开搜索面板，占正文高度的 40%（四舍五入），保留文件树、大纲和其他分屏。按 `Esc` 取消，`Enter` 打开选中项或跳转。查找沿用当前环境的 `FZF_DEFAULT_OPTS` 和 fzf 支持的 `FZF_DEFAULT_OPTS_FILE`。宽窗口左右分栏，窄窗口上下分栏。预览优先调用 `bat` 或 `batcat`，复用其主题。没有安装时显示带行号的纯文本。全文查找支持 ripgrep 正则，按回车跳到匹配行所在的块。
+`Space ff`、`Space fb`、`Space fl`、`Space fa` 在当前正文分屏底部打开搜索面板，占正文高度的 40%（四舍五入），保留文件树、大纲和其他分屏。按 `Alt+k` 回到上方正文，`Alt+j` 回到搜索面板。切换焦点时保留查询、选中项和预览，面板留在打开它的分屏内。面板聚焦时按 `Esc` 取消，`Enter` 打开选中项或跳转。查找沿用当前环境的 `FZF_DEFAULT_OPTS` 和 fzf 支持的 `FZF_DEFAULT_OPTS_FILE`。宽窗口左右分栏，窄窗口上下分栏。预览优先调用 `bat` 或 `batcat`，复用其主题。没有安装时显示带行号的纯文本。全文查找支持 ripgrep 正则，按回车跳到匹配行所在的块。
 
 ## Hosts 和窗口
 
@@ -69,7 +69,7 @@ ptv disconnect qh01         # 断开并取消此别名的自动重连
 
 | 按键 | Hosts 区域的操作 |
 |---|---|
-| `Tab` | 在 Hosts 和文件树之间切换 |
+| `Alt+j`、`Alt+k` | 从 Hosts 向下进入文件树、从文件树向上返回 Hosts |
 | `j/k`、`h/l`、`Enter` | 移动、折叠或展开，选中窗口后切换 |
 | `a`、`x` | 打开主机管理页，或断开选中的直接连接 |
 | `n` | 在所选 Host 新建窗口。选中窗口时沿用该目录作为初始值 |
@@ -179,7 +179,8 @@ HTML 仅进行静态排版，不执行脚本或应用浏览器布局。JSON、YA
 | 选块 | `u`、`r` 或 `Ctrl+r` | 撤销、重做 |
 | 标签 | `Space j/k`、`Space w` | 后一个、前一个、关闭当前标签。关闭最后一个回到主页面 |
 | 侧栏 | `Space e`、`Space o` | 切换文件树、大纲 |
-| 窗口 | `Alt h/j/k/l` 或 `Ctrl+w h/j/k/l` | 在分屏和侧栏间移动焦点 |
+| 窗口 | `Alt+h/j/k/l` | 向左、下、上、右移动到相邻的 Hosts、文件树、正文分屏、搜索面板或大纲。没有相邻窗口时保持焦点 |
+| 窗口 | `Ctrl+w h/j/k/l` | 在正文和侧栏中也可用这组键移动焦点 |
 | 窗口 | `Ctrl+w v/s`、`Ctrl+w H/J/K/L` | 左右或上下分屏、把当前窗口移到外沿 |
 | 窗口 | `Ctrl+w w`、`Ctrl+w q` 或 `Ctrl+w c`、`Ctrl+w o` | 轮换、关闭、只保留当前窗口 |
 | 查找 | `Space ff/fb/fl/fa` | 文件、已打开的缓冲区、实时检索文本、当前文档锚点 |
