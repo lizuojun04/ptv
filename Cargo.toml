@@ -6,8 +6,8 @@ rust-version = "1.89"
 license = "AGPL-3.0-only"
 
 [dependencies]
-pt-reader = { git = "https://github.com/lizuojun04/pt-render.git", rev = "402b1ff918937be423db89c26fe4ce38d122c7eb" }
-pt-render = { git = "https://github.com/lizuojun04/pt-render.git", rev = "402b1ff918937be423db89c26fe4ce38d122c7eb" }
+pt-reader = { git = "https://github.com/lizuojun04/pt-render.git", rev = "a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1" }
+pt-render = { git = "https://github.com/lizuojun04/pt-render.git", rev = "a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1" }
 lru = "0.12.5"
 ratatui = "0.29"
 crossterm = "0.28"

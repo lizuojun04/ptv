@@ -1181,7 +1181,7 @@ dependencies = [
 [[package]]
 name = "pt-data"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=402b1ff918937be423db89c26fe4ce38d122c7eb#402b1ff918937be423db89c26fe4ce38d122c7eb"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1#a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1"
 dependencies = [
  "memchr",
  "pt-document",
@@ -1193,7 +1193,7 @@ dependencies = [
 [[package]]
 name = "pt-document"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=402b1ff918937be423db89c26fe4ce38d122c7eb#402b1ff918937be423db89c26fe4ce38d122c7eb"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1#a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1"
 dependencies = [
  "pulldown-cmark",
 ]
@@ -1201,7 +1201,7 @@ dependencies = [
 [[package]]
 name = "pt-html"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=402b1ff918937be423db89c26fe4ce38d122c7eb#402b1ff918937be423db89c26fe4ce38d122c7eb"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1#a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1"
 dependencies = [
  "pt-document",
  "scraper",
@@ -1210,7 +1210,7 @@ dependencies = [
 [[package]]
 name = "pt-markdown"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=402b1ff918937be423db89c26fe4ce38d122c7eb#402b1ff918937be423db89c26fe4ce38d122c7eb"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1#a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1"
 dependencies = [
  "pt-document",
  "pulldown-cmark",
@@ -1219,12 +1219,12 @@ dependencies = [
 [[package]]
 name = "pt-reader"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=402b1ff918937be423db89c26fe4ce38d122c7eb#402b1ff918937be423db89c26fe4ce38d122c7eb"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1#a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1"
 
 [[package]]
 name = "pt-render"
 version = "0.1.0"
-source = "git+https://github.com/lizuojun04/pt-render.git?rev=402b1ff918937be423db89c26fe4ce38d122c7eb#402b1ff918937be423db89c26fe4ce38d122c7eb"
+source = "git+https://github.com/lizuojun04/pt-render.git?rev=a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1#a6ae7284741dc80ee2906d9a1eee1ac90a1e69e1"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
