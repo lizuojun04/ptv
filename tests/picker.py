@@ -10,15 +10,17 @@ import time
 
 def test(binary, width):
     with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
+        root = Path(folder) / "long-directory-for-the-picker" / "test-workspace" / "文档" / "project"
+        root.mkdir(parents=True)
+        full_path = f"~/{root.relative_to(folder)}/"
         url = "https://example.org/a?x=1&y=2#part"
         (root / "first.md").write_text(f"# Starter\n\n[web]({url})\n")
-        opener = root / "xdg-open"
+        opener = Path(folder) / "xdg-open"
         opener.write_text('#!/bin/sh\nprintf "%s" "$1" > "$CHECK_URL"\nexit 1\n')
         opener.chmod(0o700)
         (root / "one :42: item.md").write_text(
             "# FirstMatch\n\n" + "body\n\n" * 45 + "DestinationHere\n")
-        env = dict(os.environ, CHECK_URL=str(root/"opened"), PATH=folder+":"+os.environ["PATH"],
+        env = dict(os.environ, HOME=folder, CHECK_URL=folder+"/opened", PATH=folder+":"+os.environ["PATH"],
                    SHELL="/bin/sh", FZF_DEFAULT_OPTS="--color=prompt:#07c5b4",
                    PTV_HOME=folder + "/.ptv", XDG_CONFIG_HOME=folder, PTV_THEME="tide")
         for var in ["NO_COLOR", "FZF_DEFAULT_OPTS_FILE", "TMUX", "TMUX_PANE"]:
@@ -41,8 +43,11 @@ def test(binary, width):
         def send(*keys):
             tm("send-keys", *keys)
 
-        def panel(title, *tokens):
-            rows = wait(title, "FIND", *tokens)
+        def panel(title, *tokens, query=""):
+            prompt = f"❯ {query}".rstrip()
+            rows = wait(title, "FIND", "", prompt, *tokens)
+            assert "" in rows[20] and "project/" in rows[20], rows
+            assert prompt in rows[21] and "project/" not in rows[21], rows
             assert title in rows[19], rows  # 30 reading rows, 12 for the picker
             assert "FIND" in rows[-1]
             return rows
@@ -55,47 +60,55 @@ def test(binary, width):
             wait("LINK")
             send("a")
             wait("xdg-open")
-            assert (root / "opened").read_text() == url
+            assert (Path(folder) / "opened").read_text() == url
             send("Space", "ff")
             rows = panel("Find files", "item.md")
+            if width == 132:
+                assert "…/" in rows[20] and "│" in rows[20], rows
+            else:
+                assert full_path in rows[20], rows
             assert "Starter" in rows[1]
             assert "7;197;180" in tm("capture-pane", "-pe")
             send("item")
-            panel("Find files", "FirstMatch")
+            panel("Find files", "FirstMatch", query="item")
+            tm("resize-window", "-x", "220", "-y", "32")
+            panel("Find files", full_path, "FirstMatch", query="item")
+            tm("resize-window", "-x", str(width), "-y", "32")
+            wait("FirstMatch", "❯ item")
             send("M-k")
             wait("READ", "Find files", "FirstMatch")
             send("M-j")
-            panel("Find files", "FirstMatch")
+            panel("Find files", "FirstMatch", query="item")
             send("Enter")
             wait("FirstMatch", "READ", "1 / 47")
             send("Space", "fa")
             panel("Jump to anchor", "#firstmatch")
             send("first")
-            wait("/first")
+            panel("Jump to anchor", query="first")
             send("M-k", "Space", "j")
             wait("READ", "Starter", "Jump to anchor")
             send("M-j")
-            panel("Jump to anchor", "/first")
+            panel("Jump to anchor", query="first")
             send("Enter")
             wait("READ", "FirstMatch")
             send("Space", "fb")
             panel("Buffers", "first.md")
             send("first")
-            panel("Buffers", "Starter")
+            panel("Buffers", "Starter", query="first")
             send("M-k", "i")
             wait("BLOCK", "Buffers", "Starter")
             send("M-j")
-            panel("Buffers", "Starter")
+            panel("Buffers", "Starter", query="first")
             send("Enter")
             wait("Starter", "READ")
             send("Space", "fl")
             panel("Live grep")
             send("Destination")
-            panel("Live grep", "DestinationHere", ":93:1:")
+            panel("Live grep", "DestinationHere", ":93:1:", query="Destination")
             send("M-k")
             wait("READ", "Live grep", ":93:1:")
             send("M-j")
-            panel("Live grep", ":93:1:")
+            panel("Live grep", ":93:1:", query="Destination")
             send("Enter")
             wait("DestinationHere", "READ")
             send("Space", "h")
@@ -117,7 +130,7 @@ def test(binary, width):
             send("M-j", "M-l", "Space", "o", "M-h")
             original = wait("Hosts", "Outline", "READ", "2 tabs")
             send("Space", "ff")
-            rows = panel("Find files")
+            rows = wait("Find files", "FIND", "❯")
             assert rows[:19] == original[:19], [(a,b) for a,b in zip(original[:19],rows[:19]) if a!=b]
             assert "Hosts" in rows[0] and "Outline" in rows[0]
             tm("resize-window", "-x", "172", "-y", "42")
@@ -158,4 +171,4 @@ def test(binary, width):
 if __name__ == "__main__":
     for width in (132, 76):
         test(str(Path(sys.argv[1]).resolve()), width)
-    print("PASS · five-pane navigation, retained queries, 40% pane, resize, splits, colors, files, anchors, buffers, live grep and jump")
+    print("PASS · independent path and query rows, five-pane navigation, retained queries, 40% pane, resize, splits, colors, files, anchors, buffers, live grep and jump")

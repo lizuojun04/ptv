@@ -7,6 +7,7 @@ use rustix::{
     fs::{OFlags, fcntl_setfl},
 };
 use std::{
+    borrow::Cow,
     fs::File,
     io::{self, Read, Write},
     path::PathBuf,
@@ -16,10 +17,11 @@ use std::{
     thread,
     time::Duration,
 };
+use unicode_width::UnicodeWidthStr;
 
 pub(super) fn grid(page: Rect) -> io::Result<Rect> {
     let height = ((u32::from(page.height) * 2 + 2) / 5) as u16;
-    if page.width < 12 || height < 4 {
+    if page.width < 12 || height < 5 {
         return Err(io::Error::other("Enlarge the reading pane to search"));
     }
     Ok(Rect::new(
@@ -30,9 +32,48 @@ pub(super) fn grid(page: Rect) -> io::Result<Rect> {
     ))
 }
 
+fn compact_directory(path: &str, width: u16) -> Cow<'_, str> {
+    let columns = usize::from(width);
+    if path.width() <= columns {
+        return path.into();
+    }
+    // Preserve the host or home prefix and the innermost folder first.
+    let (root, dirs) = path.split_at(path.find('/').unwrap() + 1);
+    let mut tail = dirs.split_inclusive('/').rev();
+    let last = tail.next().unwrap_or_default();
+    let Some(mut room) = columns.checked_sub(root.width() + 2 + last.width()) else {
+        if root.width() + 2 > columns {
+            return crate::clip(path.to_owned(), width, true).into();
+        }
+        let suffix = crate::clip(dirs.to_owned(), width - root.width() as u16, true);
+        return format!("{root}{suffix}").into();
+    };
+    let mut left = root.len();
+    let mut right = path.len() - last.len();
+    let mut headroom = (columns * 2 / 5).saturating_sub(root.width()).min(room);
+    for part in path[left..right].split_inclusive('/') {
+        let w = part.width();
+        if w > headroom {
+            break;
+        }
+        left += part.len();
+        headroom -= w;
+        room -= w;
+    }
+    for part in tail {
+        let Some(rest) = room.checked_sub(part.width()) else {
+            break;
+        };
+        right -= part.len();
+        room = rest;
+    }
+    format!("{}…/{}", &path[..left], &path[right..]).into()
+}
+
 pub struct Panel {
     action: Find,
     root: PathBuf,
+    directory: String,
     child: Child,
     tty: File,
     screen: vt100::Parser,
@@ -74,6 +115,7 @@ impl Panel {
         let (tx, errors) = mpsc::channel();
         let panel = Self {
             action,
+            directory: super::directory(&root),
             root,
             child,
             tty,
@@ -265,7 +307,45 @@ impl Panel {
                 Rect::new(head.right() - 12, head.y, 10, 1),
             );
         }
-        pty::draw(self.screen.screen(), f.buffer_mut(), self.area);
+        let area = self.area;
+        let buf = f.buffer_mut();
+        pty::draw(self.screen.screen(), buf, area);
+        // fzf reserves a blank header. Its preview can switch sides on resize.
+        let end = (area.x..area.right())
+            .find(|&x| buf[(x, area.y)].symbol() != " ")
+            .unwrap_or(area.right());
+        let width = end - area.x;
+        if width > 1 {
+            let prefix = if width >= 8 { "    " } else { "" };
+            let path = compact_directory(&self.directory, width - prefix.width() as u16 - 1);
+            let label = Line::from(vec![prefix.into(), path.into()])
+                .fg(Color::from_u32(0x7dcfff))
+                .bold();
+            buf.set_line(area.x, area.y, &label, width);
+        }
         pane
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_header_keeps_the_host_and_leaf_in_terminal_columns() {
+        let path = "host:/mnt/storage/engineer/workspace/training/experiments/run_042/";
+        assert_eq!(
+            compact_directory(path, 51),
+            "host:/mnt/storage/…/training/experiments/run_042/"
+        );
+        assert_eq!(compact_directory(path, 20), "host:/…/run_042/");
+        assert_eq!(compact_directory(path, 80), path);
+        let wide = "站点:/目录/工作区/项目/";
+        assert_eq!(compact_directory(wide, 13), "站点:/…/项目/");
+        for path in [wide, "host:/", "~/", "/", "~/one/two/e\u{301}宽目录/"] {
+            for width in 1..=32 {
+                assert!(compact_directory(path, width).width() <= width as usize);
+            }
+        }
     }
 }

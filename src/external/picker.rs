@@ -31,23 +31,21 @@ pub enum Find {
     Anchors,
 }
 
-const COLORS: &str = "--color=hl:#2eb3df,hl+:#10dfca,fg:#c0caf5,fg+:#c0caf5,pointer:#49dcf2,marker:#1fc7ab,info:#3c9892,spinner:#30ed43,header:#089660,prompt:#7dcfff";
+const COLORS: &str = "--color=hl:#2eb3df,hl+:#10dfca,fg:#c0caf5,fg+:#c0caf5,pointer:#49dcf2,marker:#1fc7ab,info:#3c9892,spinner:#30ed43,header:#089660,prompt:#49dcf2";
 
-fn prompt(root: &Path) -> String {
-    if let Some(m) = mount(root) {
-        return format!(
-            "{}:{}/",
-            m.name.lock().unwrap(),
-            rich::clean(&m.remote(root).to_string_lossy()).trim_end_matches('/')
-        );
-    }
-    let home = env::var_os("HOME");
-    let path = home
-        .and_then(|h| root.strip_prefix(h).ok())
-        .map(|p| Path::new("~").join(p))
-        .unwrap_or_else(|| root.into());
-    let display = rich::clean(&path.to_string_lossy()).replace('\n', "⏎");
-    format!("{}/", display.trim_end_matches('/'))
+fn directory(root: &Path) -> String {
+    let path = if let Some(m) = mount(root) {
+        format!("{}:{}", m.name.lock().unwrap(), m.remote(root).display())
+    } else {
+        env::var_os("HOME")
+            .and_then(|h| root.strip_prefix(h).ok())
+            .map(|p| Path::new("~").join(p))
+            .unwrap_or_else(|| root.into())
+            .display()
+            .to_string()
+    };
+    let path = rich::clean(&path).replace('\n', "⏎");
+    format!("{}/", path.trim_end_matches('/'))
 }
 
 // Only the last field is displayed. Keep the original bytes out of both the
@@ -207,8 +205,9 @@ pub fn start<'a>(
             },
             "--preview",
             r#"exec "$PTV_EXE" --picker-preview {1} {2}"#,
-            "--prompt",
-            &prompt(root),
+            "--header-first",
+            "--header= ",
+            "--prompt=❯ ",
         ])
         .stdout(Stdio::piped())
         .stdin(Stdio::piped());

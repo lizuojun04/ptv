@@ -107,7 +107,10 @@ exec "$BINARY" --bridge
         send("Space", "ff", "test.md")
         wait("Find files")
         wait("Peer test")
-        assert "Line 1" in screen() and "Host-b:" in screen()
+        assert "Line 1" in screen()
+        rows = screen().splitlines()
+        header = next(i for i, row in enumerate(rows) if "Find files" in row)
+        assert "Host-b:" in rows[header + 1] and "❯ test.md" in rows[header + 2], rows
         send("Escape")
         wait("READ")
         send("Space", "fl", "Peer")

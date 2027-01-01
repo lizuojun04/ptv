@@ -43,7 +43,7 @@ sudo apt install neovim  # 或 sudo apt install vim
 
 按 `?` 查看快捷键表。用 `j/k` 滚动、`b/f` 翻页、`g/G` 到达首尾，按 `Esc` 返回。
 
-`Space ff`、`Space fb`、`Space fl`、`Space fa` 在当前正文分屏底部打开搜索面板，占正文高度的 40%（四舍五入），保留文件树、大纲和其他分屏。按 `Alt+k` 回到上方正文，`Alt+j` 回到搜索面板。切换焦点时保留查询、选中项和预览，面板留在打开它的分屏内。面板聚焦时按 `Esc` 取消，`Enter` 打开选中项或跳转。查找沿用当前环境的 `FZF_DEFAULT_OPTS` 和 fzf 支持的 `FZF_DEFAULT_OPTS_FILE`。宽窗口左右分栏，窄窗口上下分栏。预览优先调用 `bat` 或 `batcat`，复用其主题。没有安装时显示带行号的纯文本。全文查找支持 ripgrep 正则，按回车跳到匹配行所在的块。
+`Space ff`、`Space fb`、`Space fl`、`Space fa` 在当前正文分屏底部打开搜索面板，占正文高度的 40%（四舍五入），保留文件树、大纲和其他分屏。第一行显示搜索目录，第二行输入搜索词。路径过长时省略中间目录，优先保留主机名和末级目录。按 `Alt+k` 回到上方正文，`Alt+j` 回到搜索面板。切换焦点时保留查询、选中项和预览，面板留在打开它的分屏内。面板聚焦时按 `Esc` 取消，`Enter` 打开选中项或跳转。查找沿用当前环境的 `FZF_DEFAULT_OPTS` 和 fzf 支持的 `FZF_DEFAULT_OPTS_FILE`。宽窗口左右分栏，窄窗口上下分栏。预览优先调用 `bat` 或 `batcat`，复用其主题。没有安装时显示带行号的纯文本。全文查找支持 ripgrep 正则，按回车跳到匹配行所在的块。
 
 ## Hosts 和窗口
 
